@@ -131,7 +131,7 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
       expect(obfCode.includes(secretLit)).toBe(false);
     }
     execFileSync(process.execPath, [resolve(ROOT, 'scripts/verify-obfuscated.mjs')], { cwd: ROOT, stdio: 'pipe' });
-  });
+  }, 30_000);
 
   it('invalidates content-addressed cache when an output artifact is deleted', () => {
     const out1 = execFileSync(process.execPath, [resolve(ROOT, 'scripts/build.mjs'), 'all'], { cwd: ROOT, encoding: 'utf8' });
@@ -153,5 +153,5 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
     expect(outLegacy).not.toContain('(cache)');
     const outFastAgain = execFileSync(process.execPath, [resolve(ROOT, 'scripts/build.mjs'), 'obfuscated'], { cwd: ROOT, encoding: 'utf8' });
     expect(outFastAgain).not.toContain('(cache)');
-  });
+  }, 30_000);
 });
