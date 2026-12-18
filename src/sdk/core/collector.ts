@@ -1,5 +1,6 @@
 import { hash64 } from '../crypto/hash';
 import type { CollectorId, CollectorResult, CollectorStatus } from '../types';
+import { errMsg, nowMs, round } from './utils';
 
 export interface CollectorExecutionOutput<T> {
   status: CollectorStatus;
@@ -8,22 +9,22 @@ export interface CollectorExecutionOutput<T> {
   error?: string;
 }
 
-function nowMs(): number {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now();
-}
-
-export function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
+export function stableStringify(value: unknown, seen: WeakSet<object> = new WeakSet()): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (seen.has(value)) return '"[Circular]"';
+  if (value instanceof Date) return JSON.stringify(value.toISOString());
+  if (value instanceof RegExp) return JSON.stringify(value.toString());
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) return '[' + value.map((v) => (v === undefined ? 'null' : stableStringify(v, seen))).join(',') + ']';
+    if (value instanceof Set) return '{"$set":' + stableStringify(Array.from(value), seen) + '}';
+    if (value instanceof Map) return '{"$map":' + stableStringify(Array.from(value.entries()), seen) + '}';
+    const obj = value as Record<string, unknown>;
+    const entries = Object.keys(obj).sort().filter((k) => obj[k] !== undefined && typeof obj[k] !== 'function');
+    return '{' + entries.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k], seen)}`).join(',') + '}';
+  } finally {
+    seen.delete(value);
   }
-  if (Array.isArray(value)) {
-    return '[' + value.map((v) => stableStringify(v)).join(',') + ']';
-  }
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj).sort();
-  return '{' + keys.map((k) => JSON.stringify(k) + ':' + stableStringify(obj[k])).join(',') + '}';
 }
 
 export async function runCollector<T>(
@@ -33,49 +34,18 @@ export async function runCollector<T>(
 ): Promise<CollectorResult<T>> {
   const started = nowMs();
   let timer: ReturnType<typeof setTimeout> | undefined;
-
   try {
-    const execPromise = Promise.resolve().then(() => fn());
-    // Attach no-op catch so a late rejection after timeout does not trigger unhandledRejection
-    void execPromise.catch(() => {});
-    const timeoutPromise = new Promise<CollectorExecutionOutput<T>>((resolve) => {
-      timer = setTimeout(() => {
-        resolve({
-          status: 'timeout',
-          value: null,
-          error: `Collector "${id}" timeout after ${timeoutMs}ms`
-        });
-      }, timeoutMs);
+    const execP = Promise.resolve().then(() => fn());
+    void execP.catch(() => {});
+    const timeoutP = new Promise<CollectorExecutionOutput<T>>((resolve) => {
+      timer = setTimeout(() => resolve({ status: 'timeout', value: null, error: `Collector "${id}" timeout after ${timeoutMs}ms` }), timeoutMs);
     });
-
-    const output = await Promise.race([execPromise, timeoutPromise]);
-    const durationMs = Math.round((nowMs() - started) * 100) / 100;
-    const hash =
-      output.status === 'ok' && output.value !== null
-        ? hash64(output.hashInput ?? stableStringify(output.value))
-        : '';
-
-    return {
-      id,
-      status: output.status,
-      hash,
-      value: output.value,
-      durationMs,
-      ...(output.error ? { error: output.error } : {})
-    };
+    const out = await Promise.race([execP, timeoutP]);
+    const hash = out.status === 'ok' && out.value !== null ? hash64(out.hashInput ?? stableStringify(out.value)) : '';
+    return { id, status: out.status, hash, value: out.value, durationMs: Math.max(0, round(nowMs() - started, 2)), ...(out.error ? { error: out.error } : {}) };
   } catch (err) {
-    const durationMs = Math.round((nowMs() - started) * 100) / 100;
-    return {
-      id,
-      status: 'error',
-      hash: '',
-      value: null,
-      durationMs,
-      error: err instanceof Error ? err.message : String(err)
-    };
+    return { id, status: 'error', hash: '', value: null, durationMs: Math.max(0, round(nowMs() - started, 2)), error: errMsg(err) };
   } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
+    if (timer !== undefined) clearTimeout(timer);
   }
 }

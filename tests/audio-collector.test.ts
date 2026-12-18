@@ -423,4 +423,44 @@ describe('collectors/audio (realtime Web Audio chain)', () => {
     expect(res.value?.waveformPreview).toEqual([]);
     await controller.release();
   });
+
+  it('times out a hanging OfflineAudioContext.startRendering() and aborts cleanly on release()', async () => {
+    vi.useFakeTimers();
+    class HangingOfflineAudioContext {
+      sampleRate = 44100;
+      destination = { maxChannelCount: 1 };
+      createOscillator() {
+        return { type: 'sine', frequency: { setValueAtTime: vi.fn(), value: 0 }, connect: vi.fn(), start: vi.fn() };
+      }
+      startRendering() {
+        return new Promise(() => {
+          // Simulate hung background-tab WebKit OfflineAudioContext
+        });
+      }
+    }
+    Object.defineProperty(window, 'OfflineAudioContext', {
+      configurable: true,
+      writable: true,
+      value: HangingOfflineAudioContext
+    });
+
+    try {
+      // 1. Timeout falls back cleanly instead of hanging forever (no AudioContext -> unsupported)
+      const c1 = createRealtimeAudioCollector({ keepStreamAlive: false });
+      const p1 = c1.start();
+      await vi.advanceTimersByTimeAsync(1250);
+      const r1 = await p1;
+      expect(r1.status).toBe('unsupported');
+
+      // 2. release() aborts mid-render immediately
+      const c2 = createRealtimeAudioCollector({ keepStreamAlive: false });
+      const p2 = c2.start();
+      await c2.release();
+      const r2 = await p2;
+      expect(r2.status).toBe('pending');
+    } finally {
+      vi.useRealTimers();
+      delete (window as unknown as Record<string, unknown>).OfflineAudioContext;
+    }
+  });
 });

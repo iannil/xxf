@@ -1,9 +1,6 @@
 import { hash64 } from '../crypto/hash';
-import type {
-  AudioCollectorOptions,
-  AudioCollectorValue,
-  CollectorResult
-} from '../types';
+import { errMsg, nowMs, round, safe } from '../core/utils';
+import type { AudioCollectorOptions, AudioCollectorValue, CollectorResult, CollectorStatus } from '../types';
 
 export interface AudioCollectorController {
   start(): Promise<CollectorResult<AudioCollectorValue>>;
@@ -12,513 +9,221 @@ export interface AudioCollectorController {
   getResult(): CollectorResult<AudioCollectorValue>;
 }
 
-type AudioContextConstructor = new () => AudioContext;
+type AudioCtor = new () => AudioContext;
+type OfflineAudioCtor = new (channels: number, length: number, sampleRate: number) => OfflineAudioContext;
+const GESTURES: ReadonlyArray<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart'];
+const setParam = (p: AudioParam, v: number, t: number) => (typeof p.setValueAtTime === 'function' ? p.setValueAtTime(v, t) : (p.value = v));
 
-function getAudioContextCtor(): AudioContextConstructor | null {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as {
-    AudioContext?: AudioContextConstructor;
-    webkitAudioContext?: AudioContextConstructor;
-  };
-  return w.AudioContext ?? w.webkitAudioContext ?? null;
-}
-
-function nowMs(): number {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now();
+function summarizeSamples(ch: Float32Array) {
+  let absSum = 0, sqSum = 0;
+  for (let i = 0; i < ch.length; i++) { absSum += Math.abs(ch[i]); sqSum += ch[i] * ch[i]; }
+  const sampleSum = round(absSum, 8), rms = round(Math.sqrt(sqSum / Math.max(1, ch.length)), 8);
+  const sliceParts: string[] = [];
+  for (let i = 0; i < Math.min(256, ch.length); i++) sliceParts.push(ch[i].toFixed(6));
+  if (ch.length >= 2304) for (let i = 2048; i < 2304; i++) sliceParts.push(ch[i].toFixed(6));
+  const waveformPreview: number[] = [];
+  if (ch.length > 0) {
+    const stride = Math.max(1, Math.floor(ch.length / 128));
+    for (let i = 0; i < 128; i++) waveformPreview.push(round(ch[Math.min(ch.length - 1, i * stride)], 5));
+  }
+  return { sampleSum, rms, sliceHash: hash64(sliceParts.join(',')), waveformPreview };
 }
 
 export function createRealtimeAudioCollector(
   options: AudioCollectorOptions = {},
   onUpdate?: (result: CollectorResult<AudioCollectorValue>) => void
 ): AudioCollectorController {
-  const frequency = options.frequency ?? 10000;
-  const bufferSize = options.bufferSize ?? 4096;
-  const fftSize = options.fftSize ?? 2048;
-  const autoResumeOnGesture = options.autoResumeOnGesture ?? true;
-  const keepStreamAlive = options.keepStreamAlive ?? true;
-
-  let ctx: AudioContext | null = null;
-  let oscillator: OscillatorNode | null = null;
-  let analyser: AnalyserNode | null = null;
-  let processor: ScriptProcessorNode | null = null;
-  let gainNode: GainNode | null = null;
-  let captured = false;
-  let frameAttempts = 0;
-  let released = false;
-  let gestureBound = false;
-  let runEpoch = 0;
-  let startedAt = nowMs();
-  let captureTimer: ReturnType<typeof setTimeout> | null = null;
-  let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+  const { frequency = 10000, bufferSize = 4096, fftSize = 2048, autoResumeOnGesture = true, keepStreamAlive = true } = options;
+  let ctx: AudioContext | null = null, osc: OscillatorNode | null = null, analyser: AnalyserNode | null = null;
+  let proc: ScriptProcessorNode | null = null, gain: GainNode | null = null;
+  let captured = false, released = false, gestureBound = false, frameAttempts = 0, runEpoch = 0, startedAt = nowMs();
+  let captureTimer: ReturnType<typeof setTimeout> | null = null, resumeTimer: ReturnType<typeof setTimeout> | null = null;
   let resumeRaceResolve: (() => void) | null = null;
-
-  let currentResult: CollectorResult<AudioCollectorValue> = {
-    id: 'audio',
-    status: 'pending',
-    hash: '',
-    value: null,
-    durationMs: 0
-  };
-
   let pendingResolve: ((res: CollectorResult<AudioCollectorValue>) => void) | null = null;
+  let current: CollectorResult<AudioCollectorValue> = { id: 'audio', status: 'pending', hash: '', value: null, durationMs: 0 };
 
-  const clearCaptureTimer = () => {
-    if (captureTimer !== null) {
-      clearTimeout(captureTimer);
-      captureTimer = null;
-    }
+  const clearTimer = (kind: 'cap' | 'res') => {
+    const t = kind === 'cap' ? captureTimer : resumeTimer;
+    if (t !== null) clearTimeout(t);
+    if (kind === 'cap') captureTimer = null; else resumeTimer = null;
   };
+  const emit = (next: CollectorResult<AudioCollectorValue>) => { current = next; onUpdate?.(next); };
+  const makeRes = (status: CollectorStatus, value: AudioCollectorValue | null, hash = '', error?: string): CollectorResult<AudioCollectorValue> =>
+    ({ id: 'audio', status, hash, value, durationMs: Math.max(0, round(nowMs() - startedAt, 2)), ...(error ? { error } : {}) });
 
-  const clearResumeTimer = () => {
-    if (resumeTimer !== null) {
-      clearTimeout(resumeTimer);
-      resumeTimer = null;
-    }
-  };
-
-  const resolveResumeRace = () => {
-    clearResumeTimer();
-    if (resumeRaceResolve !== null) {
-      const done = resumeRaceResolve;
-      resumeRaceResolve = null;
-      done();
-    }
-  };
-
-  const emit = (next: CollectorResult<AudioCollectorValue>) => {
-    currentResult = next;
-    onUpdate?.(next);
-  };
-
-  const buildMetadata = (overrides: Partial<AudioCollectorValue> = {}): AudioCollectorValue => {
-    const ext = ctx as (AudioContext & { baseLatency?: number; outputLatency?: number }) | null;
+  const buildMeta = (over: Partial<AudioCollectorValue> = {}): AudioCollectorValue => {
+    const ext = ctx as (AudioContext & { baseLatency?: number; outputLatency?: number }) | null, p = current.value;
     return {
-      state: ctx ? ctx.state : 'unsupported',
-      sampleRate: ctx ? ctx.sampleRate : null,
+      state: ctx ? ctx.state : 'unsupported', sampleRate: ctx ? ctx.sampleRate : null,
       baseLatency: ext && typeof ext.baseLatency === 'number' ? ext.baseLatency : null,
       outputLatency: ext && typeof ext.outputLatency === 'number' ? ext.outputLatency : null,
-      maxChannelCount: ctx?.destination?.maxChannelCount ?? null,
-      frequency,
-      bufferSize,
-      fftSize,
-      sampleSum: currentResult.value?.sampleSum ?? null,
-      rms: currentResult.value?.rms ?? null,
-      sliceHash: currentResult.value?.sliceHash ?? '',
-      analyserHash: currentResult.value?.analyserHash ?? '',
-      waveformPreview: currentResult.value?.waveformPreview ?? [],
-      framesCaptured: currentResult.value?.framesCaptured ?? 0,
-      streamKeptAlive: currentResult.value?.streamKeptAlive ?? false,
-      ...overrides
+      maxChannelCount: ctx?.destination?.maxChannelCount ?? null, frequency, bufferSize, fftSize,
+      sampleSum: p?.sampleSum ?? null, rms: p?.rms ?? null, sliceHash: p?.sliceHash ?? '', analyserHash: p?.analyserHash ?? '',
+      waveformPreview: p?.waveformPreview ?? [], framesCaptured: p?.framesCaptured ?? 0, streamKeptAlive: p?.streamKeptAlive ?? false,
+      ...over
     };
   };
 
-  const gestureEvents: ReadonlyArray<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart'];
-
-  const unbindGestureResume = () => {
-    if (!gestureBound || typeof window === 'undefined') return;
-    gestureBound = false;
-    for (const ev of gestureEvents) {
-      window.removeEventListener(ev, handleGestureResume);
+  const toggleGesture = (on: boolean) => {
+    if (typeof window === 'undefined' || on === gestureBound || (on && !autoResumeOnGesture)) return;
+    gestureBound = on;
+    for (const ev of GESTURES) {
+      if (on) window.addEventListener(ev, onGesture, { passive: true });
+      else window.removeEventListener(ev, onGesture);
     }
   };
-
-  const handleGestureResume = () => {
-    if (captured || released || !ctx) {
-      unbindGestureResume();
-      return;
-    }
-    void resume().then((state) => {
-      if (state === 'running' || captured || released || !ctx) {
-        unbindGestureResume();
-      }
-    });
+  const onGesture = () => {
+    if (captured || released || !ctx) { toggleGesture(false); return; }
+    void resume().then((st) => { if (st === 'running' || captured || released || !ctx) toggleGesture(false); });
   };
 
-  const bindGestureResume = () => {
-    if (!autoResumeOnGesture || gestureBound || typeof window === 'undefined') return;
-    gestureBound = true;
-    for (const ev of gestureEvents) {
-      window.addEventListener(ev, handleGestureResume, { passive: true });
-    }
-  };
-
-  const finishCapture = (channelData: Float32Array) => {
+  const emitOk = (val: AudioCollectorValue) => {
     captured = true;
-    clearCaptureTimer();
-    unbindGestureResume();
-
-    let absSum = 0;
-    let sqSum = 0;
-    for (let i = 0; i < channelData.length; i++) {
-      const s = channelData[i];
-      absSum += Math.abs(s);
-      sqSum += s * s;
-    }
-    const sampleSum = Number(absSum.toFixed(8));
-    const rms = Number(Math.sqrt(sqSum / Math.max(1, channelData.length)).toFixed(8));
-
-    // Fixed-precision sample slice fingerprint
-    const sliceParts: string[] = [];
-    const slice1End = Math.min(256, channelData.length);
-    for (let i = 0; i < slice1End; i++) {
-      sliceParts.push(channelData[i].toFixed(6));
-    }
-    if (channelData.length >= 2304) {
-      for (let i = 2048; i < 2304; i++) {
-        sliceParts.push(channelData[i].toFixed(6));
-      }
-    }
-    const sliceHash = hash64(sliceParts.join(','));
-
-    // AnalyserNode frequency snapshot
+    const next = makeRes('ok', val, hash64([val.sampleRate, val.maxChannelCount, val.baseLatency, val.sampleSum, val.rms, val.sliceHash, val.analyserHash].join('|')));
+    emit(next); return next;
+  };
+  const finishCapture = (ch: Float32Array) => {
+    clearTimer('cap'); toggleGesture(false);
     let analyserHash = '';
     if (analyser && typeof analyser.getFloatFrequencyData === 'function') {
-      const freqBins = new Float32Array(analyser.frequencyBinCount);
-      analyser.getFloatFrequencyData(freqBins);
-      const binSample: string[] = [];
-      const step = Math.max(1, Math.floor(freqBins.length / 64));
-      for (let i = 0; i < freqBins.length; i += step) {
-        const val = Number.isFinite(freqBins[i]) ? freqBins[i].toFixed(3) : '-inf';
-        binSample.push(val);
-      }
-      analyserHash = hash64(binSample.join(','));
+      const bins = new Float32Array(analyser.frequencyBinCount);
+      analyser.getFloatFrequencyData(bins);
+      const step = Math.max(1, Math.floor(bins.length / 64)), parts: string[] = [];
+      for (let i = 0; i < bins.length; i += step) parts.push(Number.isFinite(bins[i]) ? bins[i].toFixed(3) : '-inf');
+      analyserHash = hash64(parts.join(','));
     }
-
-    // 128-point downsampled waveform preview for oscilloscope visualization
-    const previewLen = 128;
-    const waveformPreview: number[] = [];
-    if (channelData.length > 0) {
-      const stride = Math.max(1, Math.floor(channelData.length / previewLen));
-      for (let i = 0; i < previewLen; i++) {
-        const idx = Math.min(channelData.length - 1, i * stride);
-        waveformPreview.push(Number(channelData[idx].toFixed(5)));
-      }
-    }
-
-    const value = buildMetadata({
-      state: ctx ? ctx.state : 'running',
-      sampleSum,
-      rms,
-      sliceHash,
-      analyserHash,
-      waveformPreview,
-      framesCaptured: frameAttempts,
-      streamKeptAlive: keepStreamAlive
-    });
-
-    const hashSeed = [
-      value.sampleRate,
-      value.maxChannelCount,
-      value.baseLatency,
-      value.sampleSum,
-      value.rms,
-      value.sliceHash,
-      value.analyserHash
-    ].join('|');
-
-    const nextResult: CollectorResult<AudioCollectorValue> = {
-      id: 'audio',
-      status: 'ok',
-      hash: hash64(hashSeed),
-      value,
-      durationMs: Math.round((nowMs() - startedAt) * 100) / 100
-    };
-
-    emit(nextResult);
-    if (pendingResolve) {
-      const resolve = pendingResolve;
-      pendingResolve = null;
-      resolve(nextResult);
-    }
-
-    if (!keepStreamAlive) {
-      void release();
-    }
+    const next = emitOk(buildMeta({ state: ctx ? ctx.state : 'running', ...summarizeSamples(ch), analyserHash, framesCaptured: frameAttempts, streamKeptAlive: keepStreamAlive }));
+    const done = pendingResolve; pendingResolve = null; done?.(next);
+    if (!keepStreamAlive) void release();
   };
 
-  const teardownResources = async (emitClosedUpdate: boolean): Promise<void> => {
-    clearCaptureTimer();
-    clearResumeTimer();
-    unbindGestureResume();
-
+  const teardown = async (emitClosed: boolean, expectedEpoch: number): Promise<void> => {
+    clearTimer('cap'); clearTimer('res'); toggleGesture(false);
+    const donePending = pendingResolve; pendingResolve = null;
+    const doneRace = resumeRaceResolve; resumeRaceResolve = null;
     try {
-      if (processor) {
-        processor.onaudioprocess = null;
-        try {
-          processor.disconnect();
-        } catch {
-          // Ignore disconnect error
-        }
-        processor = null;
-      }
-      if (oscillator) {
-        try {
-          oscillator.stop();
-        } catch {
-          // Ignore if already stopped
-        }
-        try {
-          oscillator.disconnect();
-        } catch {
-          // Ignore disconnect error
-        }
-        oscillator = null;
-      }
-      if (analyser) {
-        try {
-          analyser.disconnect();
-        } catch {
-          // Ignore disconnect error
-        }
-        analyser = null;
-      }
-      if (gainNode) {
-        try {
-          gainNode.disconnect();
-        } catch {
-          // Ignore disconnect error
-        }
-        gainNode = null;
-      }
+      if (proc) proc.onaudioprocess = null;
+      if (osc) safe(() => osc!.stop());
+      for (const n of [proc, osc, analyser, gain]) if (n) safe(() => n.disconnect());
+      proc = osc = analyser = gain = null;
       if (ctx) {
-        const activeCtx = ctx;
-        const closedValue = emitClosedUpdate
-          ? buildMetadata({ state: 'closed', streamKeptAlive: false })
-          : null;
+        const activeCtx = ctx, closedVal = emitClosed ? buildMeta({ state: 'closed', streamKeptAlive: false }) : null;
         ctx = null;
-        if (activeCtx.state !== 'closed' && typeof activeCtx.close === 'function') {
-          try {
-            await activeCtx.close();
-          } catch {
-            // Ignore close error
-          }
-        }
-        if (closedValue) {
-          emit({
-            ...currentResult,
-            value: closedValue
-          });
-        }
+        if (activeCtx.state !== 'closed' && typeof activeCtx.close === 'function') { try { await activeCtx.close(); } catch { /* ignore */ } }
+        if (closedVal && expectedEpoch === runEpoch) emit({ ...current, value: closedVal });
       }
     } finally {
-      if (pendingResolve) {
-        const done = pendingResolve;
-        pendingResolve = null;
-        done(currentResult);
-      }
-      resolveResumeRace();
+      donePending?.(current);
+      doneRace?.();
     }
   };
 
   const start = async (): Promise<CollectorResult<AudioCollectorValue>> => {
     const myEpoch = ++runEpoch;
-    startedAt = nowMs();
-    released = false;
-    captured = false;
-    frameAttempts = 0;
-    if (ctx || processor || oscillator || analyser || gainNode || pendingResolve || resumeRaceResolve) {
-      await teardownResources(false);
-    } else {
-      clearCaptureTimer();
-      clearResumeTimer();
-      unbindGestureResume();
+    startedAt = nowMs(); released = captured = false; frameAttempts = 0;
+    if (ctx || proc || osc || analyser || gain || pendingResolve || resumeRaceResolve) await teardown(false, myEpoch);
+    else { clearTimer('cap'); clearTimer('res'); toggleGesture(false); }
+    if (released || myEpoch !== runEpoch) return current;
+
+    const w = typeof window !== 'undefined' ? (window as unknown as {
+      AudioContext?: AudioCtor; webkitAudioContext?: AudioCtor;
+      OfflineAudioContext?: OfflineAudioCtor; webkitOfflineAudioContext?: OfflineAudioCtor;
+    }) : null;
+
+    // Production path (keepStreamAlive === false): prefer non-deprecated OfflineAudioContext (zero hardware stream / autoplay block)
+    const OfflineCtor = !keepStreamAlive ? (w?.OfflineAudioContext ?? w?.webkitOfflineAudioContext ?? null) : null;
+    if (OfflineCtor) {
+      try {
+        const offline = new OfflineCtor(1, bufferSize, 44100);
+        const oOsc = offline.createOscillator(); oOsc.type = 'sawtooth'; setParam(oOsc.frequency, frequency, 0);
+        oOsc.connect(offline.destination); oOsc.start(0);
+        const rendered = await new Promise<AudioBuffer>((resolve, reject) => {
+          let settled = false;
+          const finish = (cb: () => void) => {
+            if (settled) return; settled = true; clearTimer('cap');
+            if (resumeRaceResolve === abort) resumeRaceResolve = null;
+            cb();
+          };
+          const abort = () => finish(() => reject(new Error('OfflineAudioContext aborted')));
+          resumeRaceResolve = abort;
+          captureTimer = setTimeout(() => finish(() => reject(new Error('OfflineAudioContext render timeout'))), 1200);
+          Promise.resolve(offline.startRendering()).then((buf) => finish(() => resolve(buf)), (err) => finish(() => reject(err)));
+        });
+        if (released || myEpoch !== runEpoch) return current;
+        return emitOk(buildMeta({
+          state: 'closed', sampleRate: offline.sampleRate, maxChannelCount: offline.destination?.maxChannelCount ?? 1,
+          ...summarizeSamples(rendered.getChannelData(0)), analyserHash: '', framesCaptured: 1, streamKeptAlive: false
+        }));
+      } catch { if (released || myEpoch !== runEpoch) return current; /* fallback to realtime AudioContext below */ }
     }
 
-    if (released || myEpoch !== runEpoch) {
-      return currentResult;
-    }
-
-    const AudioContextCtor = getAudioContextCtor();
-    if (!AudioContextCtor) {
-      const unsupported: CollectorResult<AudioCollectorValue> = {
-        id: 'audio',
-        status: 'unsupported',
-        hash: '',
-        value: null,
-        durationMs: Math.round((nowMs() - startedAt) * 100) / 100,
-        error: 'AudioContext API unavailable'
-      };
-      emit(unsupported);
-      return unsupported;
-    }
+    const AudioCtorRef = w?.AudioContext ?? w?.webkitAudioContext ?? null;
+    if (!AudioCtorRef) { const r = makeRes('unsupported', null, '', 'AudioContext API unavailable'); emit(r); return r; }
 
     try {
-      ctx = new AudioContextCtor();
-      oscillator = ctx.createOscillator();
-      oscillator.type = 'sawtooth';
-      if (typeof oscillator.frequency.setValueAtTime === 'function') {
-        oscillator.frequency.setValueAtTime(frequency, ctx.currentTime);
-      } else {
-        oscillator.frequency.value = frequency;
-      }
-
-      analyser = ctx.createAnalyser();
-      analyser.fftSize = fftSize;
-
-      if (typeof ctx.createScriptProcessor !== 'function') {
-        throw new Error('ScriptProcessorNode unavailable on AudioContext');
-      }
-      processor = ctx.createScriptProcessor(bufferSize, 1, 1);
-
-      gainNode = ctx.createGain();
-      if (typeof gainNode.gain.setValueAtTime === 'function') {
-        gainNode.gain.setValueAtTime(0, ctx.currentTime);
-      } else {
-        gainNode.gain.value = 0;
-      }
-
-      // Realtime Web Audio fingerprint graph:
-      // OscillatorNode(sawtooth) -> AnalyserNode -> ScriptProcessorNode -> GainNode(0) -> destination
-      oscillator.connect(analyser);
-      analyser.connect(processor);
-      processor.connect(gainNode);
-      gainNode.connect(ctx.destination);
-
-      processor.onaudioprocess = (event: AudioProcessingEvent) => {
-        if (captured || released) return;
+      ctx = new AudioCtorRef();
+      osc = ctx.createOscillator(); osc.type = 'sawtooth'; setParam(osc.frequency, frequency, ctx.currentTime);
+      analyser = ctx.createAnalyser(); analyser.fftSize = fftSize;
+      if (typeof ctx.createScriptProcessor !== 'function') throw new Error('ScriptProcessorNode unavailable on AudioContext');
+      proc = ctx.createScriptProcessor(bufferSize, 1, 1);
+      gain = ctx.createGain(); setParam(gain.gain, 0, ctx.currentTime);
+      osc.connect(analyser); analyser.connect(proc); proc.connect(gain); gain.connect(ctx.destination);
+      proc.onaudioprocess = (ev: AudioProcessingEvent) => {
+        if (captured || released || myEpoch !== runEpoch) return;
         frameAttempts += 1;
-        const input = event.inputBuffer.getChannelData(0);
-        let hasSignal = false;
-        for (let i = 0; i < input.length; i++) {
-          if (Math.abs(input[i]) > 1e-7) {
-            hasSignal = true;
-            break;
-          }
-        }
-        if (hasSignal || frameAttempts >= 10) {
-          finishCapture(input);
-        }
+        const input = ev.inputBuffer.getChannelData(0);
+        if (frameAttempts >= 10 || input.some((s) => Math.abs(s) > 1e-7)) finishCapture(input);
       };
-
-      oscillator.start(0);
+      osc.start(0);
 
       if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-        // Chromium/Safari keep ctx.resume() pending indefinitely when autoplay is blocked;
-        // race against a short bounded timer so waiting-gesture is emitted promptly.
         await new Promise<void>((resolve) => {
           let settled = false;
-          const done = () => {
-            if (settled) return;
-            settled = true;
-            clearResumeTimer();
-            if (resumeRaceResolve === done) {
-              resumeRaceResolve = null;
-            }
-            resolve();
-          };
-          resumeRaceResolve = done;
-          resumeTimer = setTimeout(done, 50);
-          try {
-            Promise.resolve(ctx!.resume())
-              .catch(() => {
-                // Blocked by autoplay policy until user gesture
-              })
-              .then(done);
-          } catch {
-            done();
-          }
+          const done = () => { if (settled) return; settled = true; clearTimer('res'); if (resumeRaceResolve === done) resumeRaceResolve = null; resolve(); };
+          resumeRaceResolve = done; resumeTimer = setTimeout(done, 50);
+          try { Promise.resolve(ctx!.resume()).catch(() => {}).then(done); } catch { done(); }
         });
       }
-
-      if (!ctx || released || myEpoch !== runEpoch) {
-        return currentResult;
-      }
-
+      if (!ctx || released || myEpoch !== runEpoch) return current;
       if (ctx.state === 'suspended') {
-        bindGestureResume();
-        const waiting: CollectorResult<AudioCollectorValue> = {
-          id: 'audio',
-          status: 'waiting-gesture',
-          hash: '',
-          value: buildMetadata({ state: 'suspended', streamKeptAlive: false }),
-          durationMs: Math.round((nowMs() - startedAt) * 100) / 100
-        };
-        emit(waiting);
-        return waiting;
+        toggleGesture(true);
+        const wRes = makeRes('waiting-gesture', buildMeta({ state: 'suspended', streamKeptAlive: false }));
+        emit(wRes); return wRes;
       }
+      if (captured) return current;
 
-      if (captured) {
-        return currentResult;
-      }
-
-      // Wait briefly for first onaudioprocess frame while leaving graph alive
       return await new Promise<CollectorResult<AudioCollectorValue>>((resolve) => {
         pendingResolve = resolve;
         captureTimer = setTimeout(() => {
           captureTimer = null;
-          if (pendingResolve) {
-            const done = pendingResolve;
-            pendingResolve = null;
-            if (!captured) {
-              const runningPending: CollectorResult<AudioCollectorValue> = {
-                id: 'audio',
-                status: 'waiting-gesture',
-                hash: '',
-                value: buildMetadata({ state: ctx?.state ?? 'running', streamKeptAlive: keepStreamAlive }),
-                durationMs: Math.round((nowMs() - startedAt) * 100) / 100
-              };
-              emit(runningPending);
-              done(runningPending);
-            } else {
-              done(currentResult);
-            }
-          }
+          if (myEpoch !== runEpoch) return;
+          const done = pendingResolve; pendingResolve = null;
+          if (!done) return;
+          if (captured) { done(current); return; }
+          const pend = makeRes('waiting-gesture', buildMeta({ state: ctx?.state ?? 'running', streamKeptAlive: keepStreamAlive }));
+          emit(pend); done(pend);
         }, 1200);
       });
     } catch (err) {
-      if (myEpoch !== runEpoch) {
-        return currentResult;
-      }
-      await teardownResources(false);
-      if (released || myEpoch !== runEpoch) {
-        return currentResult;
-      }
-      const failed: CollectorResult<AudioCollectorValue> = {
-        id: 'audio',
-        status: 'error',
-        hash: '',
-        value: null,
-        durationMs: Math.round((nowMs() - startedAt) * 100) / 100,
-        error: err instanceof Error ? err.message : String(err)
-      };
-      emit(failed);
-      return failed;
+      if (myEpoch !== runEpoch) return current;
+      await teardown(false, myEpoch);
+      if (released || myEpoch !== runEpoch) return current;
+      const failed = makeRes('error', null, '', errMsg(err));
+      emit(failed); return failed;
     }
   };
 
   const resume = async (): Promise<AudioContextState | 'unsupported'> => {
     if (!ctx || released) return ctx ? ctx.state : 'unsupported';
-    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-      try {
-        await ctx.resume();
-      } catch {
-        // Ignore resume rejection
-      }
-    }
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') { try { await ctx.resume(); } catch { /* ignore */ } }
     if (!ctx || released) return 'closed';
-    if (ctx.state === 'running') {
-      unbindGestureResume();
-    }
-    if (currentResult.value && currentResult.value.state !== ctx.state) {
-      emit({
-        ...currentResult,
-        value: buildMetadata({ state: ctx.state, streamKeptAlive: keepStreamAlive && ctx.state === 'running' })
-      });
+    if (ctx.state === 'running') toggleGesture(false);
+    if (current.value && current.value.state !== ctx.state) {
+      emit({ ...current, value: buildMeta({ state: ctx.state, streamKeptAlive: keepStreamAlive && ctx.state === 'running' }) });
     }
     return ctx.state;
   };
 
-  const release = async (): Promise<void> => {
-    released = true;
-    await teardownResources(true);
-  };
-
-  return {
-    start,
-    resume,
-    release,
-    getResult: () => currentResult
-  };
+  const release = async (): Promise<void> => { released = true; await teardown(true, runEpoch); };
+  return { start, resume, release, getResult: () => current };
 }

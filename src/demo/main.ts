@@ -6,91 +6,37 @@ import { mountSliderLab } from './components/sliderLab';
 import { mountTokenPanel } from './components/tokenPanel';
 import { renderVerdictBar } from './components/verdictBar';
 
-const app = document.querySelector<HTMLDivElement>('#app')!;
-app.innerHTML = `
-  <div class="lab-shell">
-    <header class="lab-header">
-      <div>
-        <h1>小旋风 XXF · 浏览器指纹与人机风控 SDK 实验室</h1>
-        <p>零依赖独立前端风控采集体系（实时 AudioContext 音频指纹与占流监控、11 项设备探针、滑块运动学轨迹、AI/CDP 行为检测与加密风控 Token）</p>
-      </div>
-      <span class="badge neutral">Zero Runtime Deps · window.__xxfModule</span>
-    </header>
-    <section id="verdict-bar-slot"></section>
-    <section id="audio-bar-slot"></section>
-    <section class="split-grid">
-      <div class="panel" id="slider-lab-slot"></div>
-      <div class="panel" id="token-panel-slot"></div>
-    </section>
-    <section class="panel" id="collector-grid-slot"></section>
-  </div>
-`;
+const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
+$('#app').innerHTML = `<div class="lab-shell">
+  <header class="lab-header"><div><h1>小旋风 XXF · 浏览器指纹与人机风控 SDK 实验室</h1>
+  <p>零依赖独立前端风控采集体系（实时 AudioContext 音频指纹与占流监控、11 项设备探针、滑块运动学轨迹、AI/CDP 行为检测与加密风控 Token）</p></div>
+  <span class="badge neutral">Zero Runtime Deps · window.__xxfModule</span></header>
+  <section id="verdict-bar-slot"></section><section id="audio-bar-slot"></section>
+  <section class="split-grid"><div class="panel" id="slider-lab-slot"></div><div class="panel" id="token-panel-slot"></div></section>
+  <section class="panel" id="collector-grid-slot"></section></div>`;
 
-const verdictBarSlot = document.querySelector<HTMLElement>('#verdict-bar-slot')!;
-const audioBarSlot = document.querySelector<HTMLElement>('#audio-bar-slot')!;
-const sliderLabSlot = document.querySelector<HTMLElement>('#slider-lab-slot')!;
-const tokenPanelSlot = document.querySelector<HTMLElement>('#token-panel-slot')!;
-const collectorGridSlot = document.querySelector<HTMLElement>('#collector-grid-slot')!;
-
-let sdk: RiskSDK = createRiskSDK({ appKey: 'xxf-lab' });
-let unsubscribe: (() => void) | null = null;
-let booting = false;
-
-const tokenControls = mountTokenPanel(tokenPanelSlot, () => sdk);
-
-const renderAll = (snapshot: RiskSnapshot) => {
-  renderVerdictBar(verdictBarSlot, snapshot);
-  renderAudioBar(audioBarSlot, snapshot, {
-    onResume: () => {
-      void sdk.resumeAudio();
-    },
-    onRelease: () => {
-      void sdk.releaseAudio();
-    },
-    onReinit: () => {
-      void bootFreshSdk();
-    }
-  });
-  renderCollectorGrid(collectorGridSlot, snapshot);
+const [verdictSlot, audioSlot, sliderSlot, tokenSlot, gridSlot] = ['#verdict-bar-slot', '#audio-bar-slot', '#slider-lab-slot', '#token-panel-slot', '#collector-grid-slot'].map($);
+let sdk: RiskSDK = createRiskSDK({ appKey: 'xxf-lab' }), unsub: (() => void) | null = null, booting = false;
+const tokenControls = mountTokenPanel(tokenSlot, () => sdk);
+const renderAll = (snap: RiskSnapshot) => {
+  renderVerdictBar(verdictSlot, snap);
+  renderAudioBar(audioSlot, snap, { onResume: () => { void sdk.resumeAudio(); }, onRelease: () => { void sdk.releaseAudio(); }, onReinit: () => { void startSdk(true); } });
+  renderCollectorGrid(gridSlot, snap);
 };
 
-async function bootFreshSdk() {
-  if (booting) return;
+async function startSdk(recreate: boolean) {
+  if (recreate && booting) return;
   booting = true;
   try {
-    unsubscribe?.();
-    unsubscribe = null;
-    await sdk.destroy();
-    const currentSdk = createRiskSDK({ appKey: 'xxf-lab' });
-    sdk = currentSdk;
-    unsubscribe = currentSdk.subscribe((snap) => {
-      if (sdk !== currentSdk) return;
-      renderAll(snap);
-    });
-    currentSdk.init();
-    renderAll(currentSdk.getSnapshot());
-    const snap = await currentSdk.ready();
-    if (sdk !== currentSdk) return;
-    renderAll(snap);
-    tokenControls.refresh();
-  } finally {
-    booting = false;
-  }
+    if (recreate) { unsub?.(); unsub = null; await sdk.destroy(); sdk = createRiskSDK({ appKey: 'xxf-lab' }); }
+    const cur = sdk;
+    unsub = cur.subscribe((s) => { if (sdk === cur) renderAll(s); });
+    cur.init(); renderAll(cur.getSnapshot());
+    const snap = await cur.ready();
+    if (sdk !== cur) return;
+    renderAll(snap); tokenControls.refresh();
+  } finally { booting = false; }
 }
 
-mountSliderLab(sliderLabSlot, () => sdk, () => {
-  tokenControls.refresh();
-});
-
-const initialSdk = sdk;
-unsubscribe = initialSdk.subscribe((snap) => {
-  if (sdk !== initialSdk) return;
-  renderAll(snap);
-});
-initialSdk.init();
-renderAll(initialSdk.getSnapshot());
-void initialSdk.ready().then((snap) => {
-  if (sdk !== initialSdk) return;
-  renderAll(snap);
-  tokenControls.refresh();
-});
+mountSliderLab(sliderSlot, () => sdk, () => tokenControls.refresh());
+void startSdk(false);

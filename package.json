@@ -1,19 +1,51 @@
 {
   "name": "xxf-risk-sdk",
   "version": "1.0.0",
-  "private": true,
+  "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "description": "小旋风 (XXF) — Standalone browser fingerprinting, realtime Web Audio telemetry, and anti-bot risk-control SDK",
+  "main": "./dist/sdk/xxf.cjs",
+  "module": "./dist/sdk/xxf.es.js",
+  "types": "./dist/sdk/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/sdk/index.d.ts",
+        "default": "./dist/sdk/xxf.es.js"
+      },
+      "require": {
+        "types": "./dist/sdk/index.d.cts",
+        "default": "./dist/sdk/xxf.cjs"
+      }
+    },
+    "./iife": "./dist/sdk/xxf.iife.js",
+    "./obfuscated": "./dist/obfuscated/xxf.min.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist/sdk",
+    "dist/obfuscated",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "build:sdk": "vite build --config vite.sdk.config.ts",
-    "build:demo": "vite build",
-    "build": "npm run build:sdk && npm run build:demo",
+    "build:sdk": "node scripts/build.mjs sdk",
+    "build:demo": "node scripts/build.mjs demo",
+    "build": "node scripts/build.mjs sdk demo",
+    "build:all": "node scripts/build.mjs all",
+    "build:daemon": "node scripts/build.mjs --daemon",
     "build:obfuscated": "node scripts/build-obfuscated.mjs",
-    "verify:obfuscated": "node scripts/verify-obfuscated.mjs"
+    "verify:obfuscated": "node scripts/verify-obfuscated.mjs",
+    "e2e:browsers": "node scripts/e2e-browser.mjs",
+    "prepublishOnly": "npm run typecheck && npm run build:all -- --clean && npm run verify:obfuscated && npm test"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

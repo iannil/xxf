@@ -1,491 +1,190 @@
 import { createBehaviorTracker } from '../behavior/tracker';
 import { createSliderSession as buildSliderSession } from '../behavior/slider';
-import {
-  STABLE_UID_COLLECTORS,
-  collectAutomation,
-  collectCanvas,
-  collectFonts,
-  collectMediaCodecs,
-  collectMediaDevices,
-  collectNavigator,
-  collectPlugins,
-  collectScreen,
-  collectWebGL,
-  collectWebRTC,
-  createRealtimeAudioCollector
-} from '../collectors';
+import * as col from '../collectors';
 import type { AutomationFingerprint } from '../collectors/automation';
 import type { AudioCollectorController } from '../collectors/audio';
 import { DEFAULT_SECRET_KEY, encodeToken } from '../crypto/codec';
 import { hash128, hash64 } from '../crypto/hash';
 import {
-  ALL_COLLECTOR_IDS,
-  SDK_VERSION,
-  type AudioCollectorValue,
-  type BehaviorSummary,
-  type CollectorId,
-  type CollectorResult,
-  type XxfModuleFacade,
-  type RiskHeaders,
-  type RiskSDK,
-  type RiskSDKOptions,
-  type RiskSnapshot,
-  type RiskVerdict,
-  type SliderReport,
-  type SliderSession
+  ALL_COLLECTOR_IDS, SDK_VERSION,
+  type AudioCollectorValue, type BehaviorSummary, type CollectorId, type CollectorResult,
+  type RiskHeaders, type RiskSDK, type RiskSDKOptions, type RiskSnapshot, type RiskVerdict,
+  type SliderReport, type XxfModuleFacade
 } from '../types';
-import { runCollector } from './collector';
+import { runCollector, type CollectorExecutionOutput } from './collector';
 import { installGlobalFacade, uninstallGlobalFacade } from './facade';
+import { bytesToHex, clamp, cloneValue, randomBytes, safe } from './utils';
 
-const UID_STORAGE_KEY = '__xxf_uid_v1';
-
-function createInitialCollectors(): Record<CollectorId, CollectorResult> {
-  const map = {} as Record<CollectorId, CollectorResult>;
-  for (const id of ALL_COLLECTOR_IDS) {
-    map[id] = {
-      id,
-      status: 'pending',
-      hash: '',
-      value: null,
-      durationMs: 0
-    };
-  }
-  return map;
-}
-
-function readPersistedUid(): string | null {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      return localStorage.getItem(UID_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore restricted storage
-  }
-  return null;
-}
-
-function writePersistedUid(uid: string): void {
-  try {
-    if (typeof localStorage !== 'undefined' && !localStorage.getItem(UID_STORAGE_KEY)) {
-      localStorage.setItem(UID_STORAGE_KEY, uid);
-    }
-  } catch {
-    // Ignore restricted storage
-  }
-}
-
-function randomNonceHex(): string {
-  const arr = new Uint8Array(4);
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(arr);
-  } else {
-    for (let i = 0; i < 4; i++) arr[i] = Math.floor(Math.random() * 256);
-  }
-  return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
-}
+const UID_KEY = '__xxf_uid_v1';
+const initCollectors = () => Object.fromEntries(ALL_COLLECTOR_IDS.map((id) => [id, { id, status: 'pending', hash: '', value: null, durationMs: 0 }])) as Record<CollectorId, CollectorResult>;
+const readUid = () => safe(() => (typeof localStorage !== 'undefined' ? localStorage.getItem(UID_KEY) : null), null);
+const writeUid = (uid: string) => { safe(() => { if (typeof localStorage !== 'undefined' && !localStorage.getItem(UID_KEY)) localStorage.setItem(UID_KEY, uid); }); };
 
 export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
-  const appKey = options.appKey ?? 'xxf-demo';
-  const secretKey = options.secretKey ?? DEFAULT_SECRET_KEY;
-  const autoMountFacade = options.autoMountFacade ?? true;
-  const mountGlobalShortcuts = options.mountGlobalShortcuts ?? true;
-  const persistUid = options.persistUid ?? true;
-  const asyncTimeoutMs = options.asyncTimeoutMs ?? 1500;
+  const isProd = options.profile === 'production';
+  if (isProd && !options.allowDefaultSecret && (!options.secretKey || options.secretKey === DEFAULT_SECRET_KEY)) {
+    throw new Error('XXF production profile requires an explicit non-default secretKey (or set allowDefaultSecret: true)');
+  }
+  const consent = options.consent ?? true;
+  const disabled = new Set<CollectorId>(options.disabledCollectors ?? []);
+  const appKey = options.appKey ?? 'xxf-demo', secretKey = options.secretKey ?? DEFAULT_SECRET_KEY;
+  const autoMountFacade = options.autoMountFacade ?? true, mountGlobalShortcuts = options.mountGlobalShortcuts ?? true;
+  const persistUid = consent && (options.persistUid ?? true), asyncTimeoutMs = options.asyncTimeoutMs ?? 1500;
+  const enableCdpProbe = options.enableCdpConsoleProbe ?? !isProd;
+  const audioOpts = { keepStreamAlive: !isProd, ...(options.audio ?? {}) };
 
-  let collectors = createInitialCollectors();
-  const listeners = new Set<(snapshot: RiskSnapshot) => void>();
+  let collectors = initCollectors(), audioCtrl: AudioCollectorController | null = null, mountedFacade: XxfModuleFacade | null = null;
+  let initialized = false, epoch = 0, lastSlider: SliderReport | null = null, readyPromise: Promise<RiskSnapshot> | null = null;
+  let persistedUid: string | null = persistUid ? readUid() : null;
+  const listeners = new Set<(s: RiskSnapshot) => void>();
 
-  let audioController: AudioCollectorController | null = null;
-  let mountedFacade: XxfModuleFacade | null = null;
-  let initialized = false;
-  let epoch = 0;
-  let lastSlider: SliderReport | null = null;
-  let readyPromise: Promise<RiskSnapshot> | null = null;
-  let persistedUid: string | null = persistUid ? readPersistedUid() : null;
+  const seedOf = (ids: readonly CollectorId[]) => ids.map((id) => `${id}:${collectors[id].hash || collectors[id].status}`).join('|');
 
-  const computeUid = (): string => {
-    const seed = STABLE_UID_COLLECTORS.map((id) => `${id}:${collectors[id].hash || collectors[id].status}`).join('|');
-    return hash128(seed);
-  };
-
-  const computeCompositeHash = (): string => {
-    const seed = ALL_COLLECTOR_IDS.map((id) => `${id}:${collectors[id].hash || collectors[id].status}`).join('|');
-    return hash64(seed);
-  };
-
-  const getAutomationMask = (): number => {
-    const val = collectors.automation.value as AutomationFingerprint | null;
-    return val?.riskMask ?? 0;
-  };
-
-  const computeVerdict = (behavior: BehaviorSummary): RiskVerdict => {
-    let botScore = 0;
+  const computeVerdict = (b: BehaviorSummary): RiskVerdict => {
+    let score = 0;
     const reasons: string[] = [];
+    const add = (cond: boolean, pts: number, msg: string) => { if (cond) { score += pts; reasons.push(msg); } };
 
-    const auto = collectors.automation.value as AutomationFingerprint | null;
-    if (auto) {
-      if (auto.flags.webdriver) {
-        botScore += 45;
-        reasons.push('navigator.webdriver === true');
-      }
-      if (auto.flags.headlessUa) {
-        botScore += 40;
-        reasons.push('Headless / automation User-Agent');
-      }
-      if (auto.flags.automationGlobals.length > 0) {
-        botScore += 45;
-        reasons.push(`Automation globals: ${auto.flags.automationGlobals.join(', ')}`);
-      }
-      if (auto.flags.cdpRuntimeDetected) {
-        botScore += 45;
-        reasons.push('CDP Runtime.enable side-channel triggered');
-      }
-      if (auto.flags.zeroOuterSize) {
-        botScore += 25;
-        reasons.push('Zero outer window dimensions');
-      }
-      if (auto.flags.nativeToStringTampered) {
-        botScore += 30;
-        reasons.push('Function.prototype.toString tampered');
-      }
+    const f = (collectors.automation.value as AutomationFingerprint | null)?.flags;
+    if (f) {
+      add(f.webdriver, 45, 'navigator.webdriver === true');
+      add(f.headlessUa, 40, 'Headless / automation User-Agent');
+      add(f.automationGlobals.length > 0, 45, `Automation globals: ${f.automationGlobals.join(', ')}`);
+      add(f.cdpRuntimeDetected, 45, 'CDP Runtime.enable side-channel triggered');
+      add(f.zeroOuterSize, 25, 'Zero outer window dimensions');
+      add(f.nativeToStringTampered, 30, 'Function.prototype.toString tampered');
+      add(f.coarsePerformanceClock, 5, 'Coarse performance.now() clock');
     }
 
-    if (behavior.totalEvents >= 3 && behavior.trustedRatio < 0.5) {
-      botScore += 35;
-      reasons.push(`Untrusted synthetic DOM events (${Math.round(behavior.trustedRatio * 100)}% trusted)`);
-    }
-    if (behavior.teleportCount > 0) {
-      botScore += Math.min(40, behavior.teleportCount * 22);
-      reasons.push(`Cursor teleported without path (${behavior.teleportCount}x)`);
-    }
-    if (behavior.clickWithoutApproachCount >= 2) {
-      botScore += 30;
-      reasons.push(`Clicks without pointer approach (${behavior.clickWithoutApproachCount}x)`);
-    } else if (behavior.clickWithoutApproachCount === 1) {
-      botScore += 18;
-      reasons.push('Clicked without prior pointer approach (1x)');
-    }
-    if (behavior.clicks >= 2 && behavior.centerClickRatio >= 0.6) {
-      botScore += 28;
-      reasons.push(`Exact element-center clicks (${behavior.centerClickCount}/${behavior.clicks})`);
-    }
-    if (behavior.rawPointerMoves >= 8 && behavior.zeroMovementRatio >= 0.75) {
-      botScore += 30;
-      reasons.push(`CDP-like pointermove: movementX/Y=0 (${Math.round(behavior.zeroMovementRatio * 100)}%)`);
-    }
+    add(b.totalEvents >= 3 && b.trustedRatio < 0.5, 35, `Untrusted synthetic DOM events (${Math.round(b.trustedRatio * 100)}% trusted)`);
+    add(b.teleportCount > 0, Math.min(40, b.teleportCount * 22), `Cursor teleported without path (${b.teleportCount}x)`);
+    add(b.clickWithoutApproachCount >= 2, 30, `Clicks without pointer approach (${b.clickWithoutApproachCount}x)`);
+    add(b.clickWithoutApproachCount === 1, 18, 'Clicked without prior pointer approach (1x)');
+    add(b.clicks >= 2 && b.centerClickRatio >= 0.6, 28, `Exact element-center clicks (${b.centerClickCount}/${b.clicks})`);
+    add(b.rawPointerMoves >= 8 && b.zeroMovementRatio >= 0.75, 30, `CDP-like pointermove: movementX/Y=0 (${Math.round(b.zeroMovementRatio * 100)}%)`);
 
     if (lastSlider) {
-      if (lastSlider.humanScore < 45) {
-        botScore += 30;
-        const detail = lastSlider.anomalies.length > 0 ? `: ${lastSlider.anomalies.join(', ')}` : '';
-        reasons.push(`Slider trajectory synthetic (${lastSlider.humanScore}/100${detail})`);
-      } else {
-        if (lastSlider.anomalies.includes('uniform-dt-cadence')) {
-          botScore += 20;
-          reasons.push(`Uniform slider timing interval (dtCv=${lastSlider.dtCv})`);
-        }
-        if (lastSlider.anomalies.includes('zero-movement-delta')) {
-          botScore += 20;
-          reasons.push('Slider drag missing hardware movementX/Y');
-        }
-        if (lastSlider.anomalies.includes('no-approach-before-drag')) {
-          botScore += 15;
-          reasons.push('Slider grabbed without pointer approach');
-        }
+      const s = lastSlider;
+      let anomalyPts = 0;
+      const addAnom = (cond: boolean, pts: number, msg: string) => { if (cond) { anomalyPts += pts; add(true, pts, msg); } };
+      addAnom(s.anomalies.includes('uniform-dt-cadence'), 20, `Uniform slider timing interval (dtCv=${s.dtCv})`);
+      addAnom(s.anomalies.includes('zero-movement-delta'), 20, 'Slider drag missing hardware movementX/Y');
+      addAnom(s.anomalies.includes('no-approach-before-drag'), 15, 'Slider grabbed without pointer approach');
+      if (s.humanScore < 45) {
+        const detail = s.anomalies.length ? `: ${s.anomalies.join(', ')}` : '';
+        add(true, Math.max(0, 30 - anomalyPts), `Slider trajectory synthetic (${s.humanScore}/100${detail})`);
       }
     }
-
-    botScore = Math.max(0, Math.min(100, Math.round(botScore)));
-    const label = botScore >= 50 ? 'BOT_OR_AI' : botScore >= 25 ? 'SUSPICIOUS' : 'HUMAN';
-    return { label, botScore, reasons };
+    const botScore = clamp(Math.round(score), 0, 100);
+    return { label: botScore >= 50 ? 'BOT_OR_AI' : botScore >= 25 ? 'SUSPICIOUS' : 'HUMAN', botScore, reasons };
   };
 
   let tracker!: ReturnType<typeof createBehaviorTracker>;
-
   const buildSnapshot = (): RiskSnapshot => {
-    const uid = computeUid();
-    const stableSettled = STABLE_UID_COLLECTORS.every(
-      (id) => collectors[id].status !== 'pending' && collectors[id].status !== 'waiting-gesture'
-    );
-    if (persistUid && initialized && stableSettled) {
-      if (!persistedUid) {
-        writePersistedUid(uid);
-        persistedUid = readPersistedUid() ?? uid;
-      }
-    }
-    const copy = {} as Record<CollectorId, CollectorResult>;
-    for (const id of ALL_COLLECTOR_IDS) {
-      copy[id] = { ...collectors[id] };
+    const uid = hash128(seedOf(col.STABLE_UID_COLLECTORS));
+    if (persistUid && initialized && !persistedUid && col.STABLE_UID_COLLECTORS.every((id) => collectors[id].status !== 'pending' && collectors[id].status !== 'waiting-gesture')) {
+      writeUid(uid); persistedUid = readUid() ?? uid;
     }
     const behavior = tracker.getSummary();
     return {
-      version: SDK_VERSION,
-      appKey,
-      initialized,
-      updatedAt: Date.now(),
-      uid,
-      persistedUid,
-      compositeHash: computeCompositeHash(),
-      automationMask: getAutomationMask(),
+      version: SDK_VERSION, appKey, initialized, updatedAt: Date.now(), uid, persistedUid,
+      compositeHash: hash64(seedOf(ALL_COLLECTOR_IDS)),
+      automationMask: (collectors.automation.value as AutomationFingerprint | null)?.riskMask ?? 0,
       verdict: computeVerdict(behavior),
-      collectors: copy,
-      behavior,
-      lastSlider
+      collectors: Object.fromEntries(ALL_COLLECTOR_IDS.map((id) => [id, cloneValue(collectors[id])])) as Record<CollectorId, CollectorResult>,
+      behavior, lastSlider: lastSlider ? cloneValue(lastSlider) : null
     };
   };
 
-  const notify = () => {
-    const snap = buildSnapshot();
-    for (const fn of listeners) {
-      try {
-        fn(snap);
-      } catch {
-        // Isolate subscriber errors
-      }
-    }
-  };
-
-  tracker = createBehaviorTracker(() => {
-    if (initialized) notify();
-  });
-
-  const updateCollector = (result: CollectorResult, expectedEpoch: number) => {
-    if (expectedEpoch !== epoch || !initialized) return;
-    collectors[result.id] = result;
-    notify();
-  };
+  const notify = () => { const snap = buildSnapshot(); for (const fn of listeners) safe(() => fn(snap)); };
+  tracker = createBehaviorTracker(() => { if (initialized) notify(); });
 
   const getXxfToken = (scene = 'default'): string => {
-    const snap = buildSnapshot();
-    const fp: Record<string, string> = {};
-    const st: Record<string, string> = {};
-    for (const id of ALL_COLLECTOR_IDS) {
-      fp[id] = snap.collectors[id].hash;
-      st[id] = snap.collectors[id].status;
-    }
-
-    const audioVal = snap.collectors.audio.value as AudioCollectorValue | null;
-    const payload = {
-      v: 1,
-      app: appKey,
-      sc: scene,
-      ts: Date.now(),
-      nc: randomNonceHex(),
-      uid: snap.uid,
-      au: audioVal?.state ?? snap.collectors.audio.status,
-      am: snap.automationMask,
-      bs: snap.verdict.botScore,
-      vl: snap.verdict.label,
-      br: snap.verdict.reasons,
-      fp,
-      st,
-      bh: {
-        dw: snap.behavior.dwellMs,
-        mv: snap.behavior.pointerMoves,
-        ck: snap.behavior.clicks,
-        kp: snap.behavior.keyPresses,
-        tr: snap.behavior.trustedRatio,
-        pe: snap.behavior.pointerEntropy,
-        tp: snap.behavior.teleportCount,
-        na: snap.behavior.clickWithoutApproachCount,
-        cc: snap.behavior.centerClickRatio,
-        zm: snap.behavior.zeroMovementRatio
-      },
-      sl: snap.lastSlider
-        ? {
-            ok: snap.lastSlider.completed,
-            ms: snap.lastSlider.durationMs,
-            hs: snap.lastSlider.humanScore,
-            yd: snap.lastSlider.yDeviationStd,
-            ln: snap.lastSlider.linearity,
-            dtCv: snap.lastSlider.dtCv,
-            an: snap.lastSlider.anomalies
-          }
-        : null
-    };
-
-    return encodeToken('XXF', payload, secretKey);
+    const s = buildSnapshot(), av = s.collectors.audio.value as AudioCollectorValue | null, { behavior: b, lastSlider: sl } = s;
+    return encodeToken('XXF', {
+      v: 1, app: appKey, sc: scene, ts: Date.now(), nc: bytesToHex(randomBytes(16)),
+      uid: s.uid, au: av?.state ?? s.collectors.audio.status, am: s.automationMask,
+      bs: s.verdict.botScore, vl: s.verdict.label, br: s.verdict.reasons,
+      fp: Object.fromEntries(ALL_COLLECTOR_IDS.map((id) => [id, s.collectors[id].hash])),
+      st: Object.fromEntries(ALL_COLLECTOR_IDS.map((id) => [id, s.collectors[id].status])),
+      bh: { dw: b.dwellMs, mv: b.pointerMoves, ck: b.clicks, kp: b.keyPresses, tr: b.trustedRatio, pe: b.pointerEntropy, tp: b.teleportCount, na: b.clickWithoutApproachCount, cc: b.centerClickRatio, zm: b.zeroMovementRatio },
+      sl: sl ? { ok: sl.completed, ms: sl.durationMs, hs: sl.humanScore, yd: sl.yDeviationStd, ln: sl.linearity, dtCv: sl.dtCv, an: sl.anomalies } : null
+    }, secretKey);
   };
 
   const getUidToken = (): string => {
-    const snap = buildSnapshot();
-    let fpCount = 0;
-    for (const id of STABLE_UID_COLLECTORS) {
-      if (snap.collectors[id].status === 'ok') fpCount += 1;
-    }
-    const payload: Record<string, unknown> = {
-      v: 1,
-      uid: snap.uid,
-      fpCount
-    };
-    if (snap.persistedUid) {
-      payload.persistedUid = snap.persistedUid;
-    }
-    return encodeToken('UID', payload, secretKey);
+    const s = buildSnapshot();
+    const fpCount = col.STABLE_UID_COLLECTORS.filter((id) => s.collectors[id].status === 'ok').length;
+    return encodeToken('UID', { v: 1, uid: s.uid, fpCount, ...(s.persistedUid ? { persistedUid: s.persistedUid } : {}) }, secretKey);
   };
 
   const getBhToken = (scene = 'default'): string => {
-    const snap = buildSnapshot();
-    const payload = {
-      v: 1,
-      ts: Date.now(),
-      sc: scene,
-      vd: snap.verdict,
-      bh: snap.behavior,
-      sl: snap.lastSlider
-        ? {
-            completed: snap.lastSlider.completed,
-            durationMs: snap.lastSlider.durationMs,
-            distanceX: snap.lastSlider.distanceX,
-            targetDistance: snap.lastSlider.targetDistance,
-            avgSpeedPxPerMs: snap.lastSlider.avgSpeedPxPerMs,
-            maxSpeedPxPerMs: snap.lastSlider.maxSpeedPxPerMs,
-            accelerationJitter: snap.lastSlider.accelerationJitter,
-            yDeviationStd: snap.lastSlider.yDeviationStd,
-            linearity: snap.lastSlider.linearity,
-            overshootPx: snap.lastSlider.overshootPx,
-            dtCv: snap.lastSlider.dtCv,
-            zeroMovementRatio: snap.lastSlider.zeroMovementRatio,
-            approachedBeforeDrag: snap.lastSlider.approachedBeforeDrag,
-            anomalies: snap.lastSlider.anomalies,
-            humanScore: snap.lastSlider.humanScore,
-            compactTrail: snap.lastSlider.compactTrail
-          }
-        : null
-    };
-    return encodeToken('BH', payload, secretKey);
+    const s = buildSnapshot();
+    const sl = s.lastSlider ? (({ pointCount: _pc, points: _pts, ...rest }) => rest)(s.lastSlider) : null;
+    return encodeToken('BH', { v: 1, ts: Date.now(), nc: bytesToHex(randomBytes(16)), sc: scene, vd: s.verdict, bh: s.behavior, sl }, secretKey);
   };
 
   const getRiskHeaders = (scene = 'default'): RiskHeaders => {
-    const token = getXxfToken(scene);
-    return {
-      'xxf-ua': token,
-      'xxf-bh': getBhToken(scene),
-      'xxf-uid': getUidToken(),
-      'xxf-token': token
-    };
+    const t = getXxfToken(scene);
+    return { 'xxf-ua': t, 'xxf-bh': getBhToken(scene), 'xxf-uid': getUidToken(), 'xxf-token': t };
   };
 
   const sdk: RiskSDK = {
     init() {
       if (initialized) return sdk;
-      epoch += 1;
-      const currentEpoch = epoch;
-      collectors = createInitialCollectors();
-      persistedUid = persistUid ? readPersistedUid() : null;
-      initialized = true;
-      tracker.start();
+      const curEpoch = ++epoch;
+      collectors = initCollectors(); lastSlider = null; persistedUid = persistUid ? readUid() : null; initialized = true;
+      tracker.reset(); tracker.start();
+      if (autoMountFacade) mountedFacade = installGlobalFacade(sdk, mountGlobalShortcuts);
 
-      if (autoMountFacade) {
-        mountedFacade = installGlobalFacade(sdk, mountGlobalShortcuts);
-      }
-
-      const onCollectorDone = (res: CollectorResult) => updateCollector(res, currentEpoch);
-
-      const syncTasks: Array<Promise<void>> = [
-        runCollector('navigator', collectNavigator, asyncTimeoutMs).then(onCollectorDone),
-        runCollector('screen', collectScreen, asyncTimeoutMs).then(onCollectorDone),
-        runCollector('canvas', collectCanvas, asyncTimeoutMs).then(onCollectorDone),
-        runCollector('webgl', collectWebGL, asyncTimeoutMs).then(onCollectorDone),
-        runCollector('fonts', collectFonts, asyncTimeoutMs).then(onCollectorDone),
-        runCollector('plugins', collectPlugins, asyncTimeoutMs).then(onCollectorDone),
-        runCollector('mediaCodecs', collectMediaCodecs, asyncTimeoutMs).then(onCollectorDone),
-        runCollector('automation', collectAutomation, asyncTimeoutMs).then(onCollectorDone)
+      const onDone = (res: CollectorResult) => { if (curEpoch === epoch && initialized) { collectors[res.id] = res; notify(); } };
+      const skip = (id: CollectorId, err: string) => Promise.resolve({ id, status: 'unsupported' as const, hash: '', value: null, durationMs: 0, error: err }).then(onDone);
+      const specs: Array<[CollectorId, () => Promise<CollectorExecutionOutput<unknown>> | CollectorExecutionOutput<unknown>]> = [
+        ['navigator', col.collectNavigator], ['screen', col.collectScreen], ['canvas', col.collectCanvas], ['webgl', col.collectWebGL],
+        ['fonts', col.collectFonts], ['plugins', col.collectPlugins], ['mediaCodecs', col.collectMediaCodecs],
+        ['automation', () => col.collectAutomation(enableCdpProbe)], ['webrtc', () => col.collectWebRTC(options.webrtc?.iceServers)], ['mediaDevices', col.collectMediaDevices]
       ];
-
-      const asyncTasks: Array<Promise<void>> = [
-        runCollector('webrtc', () => collectWebRTC(options.webrtc?.iceServers), asyncTimeoutMs).then(onCollectorDone),
-        runCollector('mediaDevices', collectMediaDevices, asyncTimeoutMs).then(onCollectorDone)
-      ];
-
-      audioController = createRealtimeAudioCollector(options.audio, onCollectorDone);
-      asyncTasks.push(audioController.start().then(() => undefined));
-
-      readyPromise = Promise.all([...syncTasks, ...asyncTasks]).then(() => buildSnapshot());
+      const tasks = specs.map(([id, fn]) =>
+        !consent ? skip(id, 'Consent required') : disabled.has(id) ? skip(id, 'Disabled by configuration') : runCollector(id, fn, asyncTimeoutMs).then(onDone)
+      );
+      if (!consent) { audioCtrl = null; tasks.push(skip('audio', 'Consent required')); }
+      else if (disabled.has('audio')) { audioCtrl = null; tasks.push(skip('audio', 'Disabled by configuration')); }
+      else { audioCtrl = col.createRealtimeAudioCollector(audioOpts, onDone); tasks.push(audioCtrl.start().then(() => undefined)); }
+      readyPromise = Promise.all(tasks).then(buildSnapshot);
       return sdk;
     },
 
-    async ready(timeoutMs = asyncTimeoutMs + 500): Promise<RiskSnapshot> {
+    async ready(timeoutMs = asyncTimeoutMs + 500) {
       if (!initialized) sdk.init();
       if (!readyPromise) return buildSnapshot();
       let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          readyPromise,
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, timeoutMs);
-          })
-        ]);
-      } finally {
-        if (timer !== undefined) {
-          clearTimeout(timer);
-        }
-      }
+      try { await Promise.race([readyPromise, new Promise<void>((r) => { timer = setTimeout(r, timeoutMs); })]); }
+      finally { if (timer !== undefined) clearTimeout(timer); }
       return buildSnapshot();
     },
 
-    getSnapshot: () => buildSnapshot(),
-
-    subscribe(listener: (snapshot: RiskSnapshot) => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
+    getSnapshot: buildSnapshot,
+    subscribe: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    getXxfToken, getUidToken, getRiskHeaders,
+    createSliderSession: (target) => {
+      const sessionEpoch = epoch;
+      return buildSliderSession(target, (r) => { if (initialized && sessionEpoch === epoch) { lastSlider = r; notify(); } }, (x, y) => tracker.isRecentTouch() || tracker.hasRecentApproach(x, y));
     },
-
-    getXxfToken,
-    getUidToken,
-    getRiskHeaders,
-
-    createSliderSession(targetDistance: number): SliderSession {
-      return buildSliderSession(
-        targetDistance,
-        (report) => {
-          lastSlider = report;
-          notify();
-        },
-        (x, y) => tracker.hasRecentApproach(x, y)
-      );
-    },
-
-    getLastSliderReport: () => lastSlider,
-
-    async resumeAudio() {
-      if (!audioController) return 'unsupported';
-      return audioController.resume();
-    },
-
-    async releaseAudio() {
-      if (!audioController) return;
-      await audioController.release();
-    },
+    getLastSliderReport: () => (lastSlider ? cloneValue(lastSlider) : null),
+    resumeAudio: async () => (audioCtrl ? audioCtrl.resume() : 'unsupported'),
+    releaseAudio: async () => { await audioCtrl?.release(); },
 
     async destroy() {
-      epoch += 1;
-      const destroyEpoch = epoch;
-      initialized = false;
-      readyPromise = null;
-      tracker.stop();
-      const ctrl = audioController;
-      audioController = null;
-      const facadeToUninstall = mountedFacade;
-      mountedFacade = null;
-      if (facadeToUninstall) {
-        uninstallGlobalFacade(facadeToUninstall);
-      }
-      if (ctrl) {
-        await ctrl.release();
-      }
-      if (epoch !== destroyEpoch) {
-        return;
-      }
-      if (ctrl) {
-        collectors.audio = ctrl.getResult();
-      }
-      notify();
-      listeners.clear();
+      const destroyEpoch = ++epoch;
+      initialized = false; readyPromise = null; tracker.stop();
+      const ctrl = audioCtrl; audioCtrl = null;
+      const facade = mountedFacade; mountedFacade = null;
+      if (facade) uninstallGlobalFacade(facade);
+      if (ctrl) await ctrl.release();
+      if (epoch !== destroyEpoch) return;
+      if (ctrl) collectors.audio = ctrl.getResult();
+      notify(); listeners.clear();
     }
   };
-
   return sdk;
 }

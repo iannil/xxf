@@ -13,11 +13,5 @@ export { collectAutomation } from './automation';
 export { createRealtimeAudioCollector } from './audio';
 
 export const STABLE_UID_COLLECTORS: readonly CollectorId[] = [
-  'navigator',
-  'screen',
-  'canvas',
-  'webgl',
-  'fonts',
-  'mediaCodecs',
-  'audio'
+  'navigator', 'screen', 'canvas', 'webgl', 'fonts', 'mediaCodecs', 'audio'
 ] as const;

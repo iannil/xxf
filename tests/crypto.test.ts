@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { crc32, fnv1a32, hash128, hash64, murmur3_32 } from '../src/sdk/crypto/hash';
-import { encodeToken } from '../src/sdk/crypto/codec';
-import { decodeToken } from '../src/sdk/crypto/decoder';
+import { encodeToken, utf8Decode, utf8Encode } from '../src/sdk/crypto/codec';
+import { decodeToken, decodeTokenAsync } from '../src/sdk/crypto/decoder';
 
 describe('crypto/hash', () => {
   it('produces deterministic 32/64/128-bit hashes and standard CRC32', () => {
@@ -77,5 +77,63 @@ describe('crypto/codec + decoder', () => {
     expect(decodeToken(token, 'custom-key-A').valid).toBe(true);
     expect(decodeToken(token, 'custom-key-B').valid).toBe(false);
     expect(decodeToken('BAD!1234').valid).toBe(false);
+  });
+
+  it('fails closed on async/throwing consumeNonce in sync decodeToken and supports async replay stores in decodeTokenAsync', async () => {
+    const tok = encodeToken('XXF', { v: 1, ts: Date.now(), nc: 'a'.repeat(32) }, 'k-replay');
+
+    // Sync decodeToken MUST fail closed when accidentally given an async consumeNonce returning Promise<false>
+    const badAsync = decodeToken(tok, 'k-replay', {
+      consumeNonce: (async () => false) as unknown as (nc: string) => boolean
+    });
+    expect(badAsync.valid).toBe(false);
+    expect(badAsync.error).toMatch(/decodeTokenAsync/i);
+
+    // Sync decodeToken MUST surface store error clearly instead of masking as JSON parse failure
+    const storeErr = decodeToken(tok, 'k-replay', {
+      consumeNonce: () => { throw new Error('Redis ECONNREFUSED'); }
+    });
+    expect(storeErr.valid).toBe(false);
+    expect(storeErr.error).toContain('Nonce store error: Redis ECONNREFUSED');
+
+    // decodeTokenAsync cleanly handles async Redis-style replay store
+    const seen = new Set<string>();
+    const asyncConsume = async (nc: string) => {
+      await Promise.resolve();
+      if (seen.has(nc)) return false;
+      seen.add(nc);
+      return true;
+    };
+    const first = await decodeTokenAsync(tok, 'k-replay', { maxAgeMs: 60_000, consumeNonce: asyncConsume });
+    expect(first.valid).toBe(true);
+    const replay = await decodeTokenAsync(tok, 'k-replay', { maxAgeMs: 60_000, consumeNonce: asyncConsume });
+    expect(replay.valid).toBe(false);
+    expect(replay.error).toMatch(/Replayed/i);
+
+    const asyncErr = await decodeTokenAsync(tok, 'k-replay', {
+      consumeNonce: async () => { throw new Error('Redis timeout'); }
+    });
+    expect(asyncErr.valid).toBe(false);
+    expect(asyncErr.error).toContain('Nonce store error: Redis timeout');
+  });
+
+  it('handles valid, truncated, overlong, and invalid UTF-8 safely when TextDecoder is unavailable', () => {
+    const origTD = globalThis.TextDecoder;
+    const origTE = globalThis.TextEncoder;
+    try {
+      // @ts-expect-error simulate environment without TextDecoder/TextEncoder
+      globalThis.TextDecoder = undefined;
+      // @ts-expect-error simulate environment without TextDecoder/TextEncoder
+      globalThis.TextEncoder = undefined;
+      expect(utf8Decode(utf8Encode('XXF 中文 🚀 café'))).toBe('XXF 中文 🚀 café');
+      expect(Array.from(utf8Encode('\ud800'))).toEqual([0xef, 0xbf, 0xbd]);
+      expect(utf8Decode(utf8Encode('a\ud800b'))).toBe('a\uFFFDb');
+      expect(utf8Decode(new Uint8Array([0x41, 0xff, 0xf0, 0x9f, 0x42]))).toContain('\uFFFD');
+      expect(utf8Decode(new Uint8Array([0xc0, 0xaf]))).toBe('\uFFFD\uFFFD');
+      expect(utf8Decode(new Uint8Array([0xed, 0xa0, 0x80]))).toBe('\uFFFD\uFFFD\uFFFD');
+    } finally {
+      globalThis.TextDecoder = origTD;
+      globalThis.TextEncoder = origTE;
+    }
   });
 });

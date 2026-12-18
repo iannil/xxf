@@ -1,118 +1,64 @@
 import type { CollectorExecutionOutput } from '../core/collector';
+import { safe } from '../core/utils';
 
 export interface AutomationFingerprint {
   riskMask: number;
   flags: {
-    webdriver: boolean;
-    headlessUa: boolean;
-    zeroOuterSize: boolean;
-    automationGlobals: string[];
-    nativeToStringTampered: boolean;
-    coarsePerformanceClock: boolean;
-    cdpRuntimeDetected: boolean;
+    webdriver: boolean; headlessUa: boolean; zeroOuterSize: boolean; automationGlobals: string[];
+    nativeToStringTampered: boolean; coarsePerformanceClock: boolean; cdpRuntimeDetected: boolean;
   };
 }
 
-const KNOWN_AUTOMATION_GLOBALS = [
-  '__playwright',
-  '__pw_manual',
-  '__puppeteer_evaluation_script__',
-  '_phantom',
-  'callPhantom',
-  '__nightmare',
-  '_Selenium_IDE_Recorder',
-  'domAutomation',
-  'domAutomationController'
+const KNOWN_GLOBALS = [
+  '__playwright', '__pw_manual', '__puppeteer_evaluation_script__', '_phantom',
+  'callPhantom', '__nightmare', '_Selenium_IDE_Recorder', 'domAutomation', 'domAutomationController'
 ];
 
-export function collectAutomation(): CollectorExecutionOutput<AutomationFingerprint> {
+export function collectAutomation(enableCdpConsoleProbe = true): CollectorExecutionOutput<AutomationFingerprint> {
   const webdriver = typeof navigator !== 'undefined' && Boolean((navigator as Navigator & { webdriver?: boolean }).webdriver);
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
-  const headlessUa = /HeadlessChrome|PhantomJS|Playwright|Puppeteer/i.test(ua);
-
+  const headlessUa = /HeadlessChrome|PhantomJS|Playwright|Puppeteer/i.test(typeof navigator !== 'undefined' ? navigator.userAgent || '' : '');
   const zeroOuterSize =
-    typeof window !== 'undefined' &&
-    window.outerWidth === 0 &&
-    window.outerHeight === 0 &&
-    (window.innerWidth > 0 || window.innerHeight > 0);
+    typeof window !== 'undefined' && window.outerWidth === 0 && window.outerHeight === 0 && (window.innerWidth > 0 || window.innerHeight > 0);
 
   const automationGlobals: string[] = [];
   if (typeof window !== 'undefined') {
-    const winRec = window as unknown as Record<string, unknown>;
-    for (const key of KNOWN_AUTOMATION_GLOBALS) {
-      if (key in winRec && winRec[key] !== undefined) {
-        automationGlobals.push(key);
-      }
-    }
-    for (const key of Object.keys(winRec)) {
-      if (/^cdc_|\$cdc_/.test(key)) {
-        automationGlobals.push(key);
-      }
-    }
+    const rec = window as unknown as Record<string, unknown>;
+    for (const k of KNOWN_GLOBALS) if (k in rec && rec[k] !== undefined) automationGlobals.push(k);
+    for (const k of Object.keys(rec)) if (/^cdc_|\$cdc_/.test(k)) automationGlobals.push(k);
   }
 
-  let nativeToStringTampered = false;
-  try {
-    const str = Function.prototype.toString.call(Function.prototype.toString);
-    nativeToStringTampered = !str.includes('[native code]');
-  } catch {
-    nativeToStringTampered = true;
-  }
+  const nativeToStringTampered = safe(
+    () => !Function.prototype.toString.call(Function.prototype.toString).includes('[native code]'),
+    true
+  );
 
   let coarsePerformanceClock = false;
   if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
     const samples: number[] = [];
-    let spin = 0;
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0, spin = 0; i < 6; i++) {
       samples.push(performance.now());
       for (let k = 0; k < 250; k++) spin += k;
+      void spin;
     }
-    void spin;
-    coarsePerformanceClock = samples.every((s) => Number.isInteger(s));
+    coarsePerformanceClock = samples.every(Number.isInteger);
   }
 
-  // CDP Runtime.enable / DevTools serialization side-channel:
-  // When DevTools or CDP Runtime.enable is active, logging an Error forces V8 inspector
-  // serialization which invokes the custom `stack` getter.
   let cdpRuntimeDetected = false;
-  if (typeof console !== 'undefined' && typeof console.debug === 'function') {
-    try {
+  if (enableCdpConsoleProbe && typeof console !== 'undefined' && typeof console.debug === 'function') {
+    safe(() => {
       const probe = new Error();
-      Object.defineProperty(probe, 'stack', {
-        configurable: true,
-        get() {
-          cdpRuntimeDetected = true;
-          return '';
-        }
-      });
+      Object.defineProperty(probe, 'stack', { configurable: true, get: () => ((cdpRuntimeDetected = true), '') });
       console.debug(probe);
-    } catch {
-      // Ignore restricted console
-    }
+    });
   }
 
-  let riskMask = 0;
-  if (webdriver) riskMask |= 1 << 0;
-  if (headlessUa) riskMask |= 1 << 1;
-  if (zeroOuterSize) riskMask |= 1 << 2;
-  if (automationGlobals.length > 0) riskMask |= 1 << 3;
-  if (nativeToStringTampered) riskMask |= 1 << 4;
-  if (coarsePerformanceClock) riskMask |= 1 << 5;
-  if (cdpRuntimeDetected) riskMask |= 1 << 6;
-
+  const bits = [webdriver, headlessUa, zeroOuterSize, automationGlobals.length > 0, nativeToStringTampered, coarsePerformanceClock, cdpRuntimeDetected];
+  const riskMask = bits.reduce((mask, on, idx) => (on ? mask | (1 << idx) : mask), 0);
   return {
     status: 'ok',
     value: {
       riskMask,
-      flags: {
-        webdriver,
-        headlessUa,
-        zeroOuterSize,
-        automationGlobals: automationGlobals.sort(),
-        nativeToStringTampered,
-        coarsePerformanceClock,
-        cdpRuntimeDetected
-      }
+      flags: { webdriver, headlessUa, zeroOuterSize, automationGlobals: automationGlobals.sort(), nativeToStringTampered, coarsePerformanceClock, cdpRuntimeDetected }
     }
   };
 }

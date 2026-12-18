@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build:all -- --clean
+      - run: npm run verify:obfuscated
+      - run: npm test
+      - run: npm pack --dry-run
+
+  browser-e2e:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:all -- --clean
+      - name: Install Playwright browsers (Chromium, Firefox, WebKit)
+        run: npm install --no-save --no-package-lock playwright && npx playwright install --with-deps chromium firefox webkit
+      - name: Run cross-browser production E2E (desktop + mobile touch)
+        run: npm run e2e:browsers

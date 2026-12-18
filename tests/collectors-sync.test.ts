@@ -161,4 +161,33 @@ describe('synchronous collectors', () => {
     expect(Object.keys(codecs.value?.video ?? {}).length).toBeGreaterThan(0);
     expect(Object.keys(codecs.value?.audio ?? {}).length).toBeGreaterThan(0);
   });
+
+  it('waits for DOMContentLoaded when collectFonts runs before document.body exists (head script)', async () => {
+    const origBody = document.body;
+    const origReady = Object.getOwnPropertyDescriptor(document, 'readyState');
+    let bodyRef: HTMLElement | null = null;
+    Object.defineProperty(document, 'body', { configurable: true, get: () => bodyRef });
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => 'loading' });
+
+    try {
+      const pending = runCollector('fonts', collectFonts, 1000);
+      await Promise.resolve();
+      // Body becomes available right as DOMContentLoaded fires
+      bodyRef = origBody;
+      document.dispatchEvent(new Event('DOMContentLoaded'));
+      const res = await pending;
+      expect(res.status).toBe('ok');
+      expect(res.value?.testedCount).toBeGreaterThan(20);
+
+      // If readyState is already complete and body is still absent, return unsupported instead of fake ok
+      bodyRef = null;
+      Object.defineProperty(document, 'readyState', { configurable: true, get: () => 'complete' });
+      const missing = await runCollector('fonts', collectFonts, 1000);
+      expect(missing.status).toBe('unsupported');
+    } finally {
+      Object.defineProperty(document, 'body', { configurable: true, value: origBody });
+      if (origReady) Object.defineProperty(document, 'readyState', origReady);
+      else delete (document as unknown as Record<string, unknown>).readyState;
+    }
+  });
 });

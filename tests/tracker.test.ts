@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBehaviorTracker } from '../src/sdk/behavior/tracker';
+import { createSliderSession } from '../src/sdk/behavior/slider';
 
 describe('behavior/tracker', () => {
   afterEach(() => {
@@ -193,5 +194,47 @@ describe('behavior/tracker', () => {
 
     tracker.stop();
     btn.remove();
+  });
+
+  it('exempts mobile touch taps and touch slider drags from desktop hover-approach and zero-movement false positives', () => {
+    const btn1 = document.createElement('button');
+    const btn2 = document.createElement('button');
+    btn1.getBoundingClientRect = () => ({ left: 10, top: 10, width: 100, height: 40, right: 110, bottom: 50, x: 10, y: 10, toJSON: () => ({}) }) as DOMRect;
+    btn2.getBoundingClientRect = () => ({ left: 10, top: 200, width: 100, height: 40, right: 110, bottom: 240, x: 10, y: 200, toJSON: () => ({}) }) as DOMRect;
+    document.body.append(btn1, btn2);
+
+    const tracker = createBehaviorTracker();
+    tracker.start();
+
+    const mkTouchClick = (x: number, y: number) => {
+      const ev = new MouseEvent('click', { bubbles: true, clientX: x, clientY: y, detail: 1 });
+      Object.defineProperty(ev, 'pointerType', { value: 'touch' });
+      return ev;
+    };
+    btn1.dispatchEvent(mkTouchClick(45, 25));
+    btn2.dispatchEvent(mkTouchClick(70, 215));
+
+    const summary = tracker.getSummary();
+    expect(summary.clicks).toBe(2);
+    expect(summary.clickWithoutApproachCount).toBe(0);
+    expect(summary.teleportCount).toBe(0);
+    expect(summary.totalEvents).toBe(2); // INV-21 conservation intact
+
+    // Touch slider drag with zero movementX/Y and no prior hover must not false-positive
+    const session = createSliderSession(200, undefined, () => false);
+    session.start(20, 300, 1000, 'touch');
+    for (let i = 1; i <= 16; i++) {
+      session.move(20 + (i / 16) * 200, 300 + Math.sin(i * 0.7) * 2.5, 1000 + i * (18 + (i % 4) * 6), 0, 0);
+    }
+    const rep = session.end(220, 301, 1450);
+    expect(rep.approachedBeforeDrag).toBe(true);
+    expect(rep.zeroMovementRatio).toBe(0);
+    expect(rep.anomalies).not.toContain('no-approach-before-drag');
+    expect(rep.anomalies).not.toContain('zero-movement-delta');
+    expect(rep.humanScore).toBeGreaterThanOrEqual(70);
+
+    tracker.stop();
+    btn1.remove();
+    btn2.remove();
   });
 });

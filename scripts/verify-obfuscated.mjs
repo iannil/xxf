@@ -9,7 +9,7 @@ const sdkEsPath = resolve(process.cwd(), 'dist/sdk/xxf.es.js');
 const code = readFileSync(bundlePath, 'utf8');
 
 // Verify no plaintext decoder error string leaked into obfuscated bundle
-if (code.includes('Unsupported token prefix')) {
+if (code.includes('Unsupported token prefix') || code.includes('decodeTokenAsync')) {
   throw new Error('Obfuscated bundle unexpectedly contains decoder code!');
 }
 

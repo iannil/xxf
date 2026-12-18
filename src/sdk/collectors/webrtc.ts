@@ -1,55 +1,32 @@
 import type { CollectorExecutionOutput } from '../core/collector';
+import { errMsg, safe } from '../core/utils';
 import { hash64 } from '../crypto/hash';
 
 export interface WebRTCFingerprint {
-  supported: boolean;
-  rtpCodecs: string[];
-  candidateTypes: string[];
-  hasMdns: boolean;
-  sdpHash: string;
+  supported: boolean; rtpCodecs: string[]; candidateTypes: string[]; hasMdns: boolean; sdpHash: string;
 }
 
-export async function collectWebRTC(
-  iceServers: RTCIceServer[] = []
-): Promise<CollectorExecutionOutput<WebRTCFingerprint>> {
+export async function collectWebRTC(iceServers: RTCIceServer[] = []): Promise<CollectorExecutionOutput<WebRTCFingerprint>> {
   if (typeof window === 'undefined' || typeof window.RTCPeerConnection !== 'function') {
     return { status: 'unsupported', value: null, error: 'RTCPeerConnection unavailable' };
   }
-
   let pc: RTCPeerConnection | null = null;
-  let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     pc = new window.RTCPeerConnection({ iceServers });
     pc.createDataChannel('xxf-fp');
-
-    const candidateTypes = new Set<string>();
+    const types = new Set<string>();
     let hasMdns = false;
 
     const gatherDone = new Promise<void>((resolve) => {
-      fallbackTimer = setTimeout(resolve, 900);
-      if (!pc) {
-        clearTimeout(fallbackTimer);
-        fallbackTimer = undefined;
-        resolve();
-        return;
-      }
-      pc.onicecandidate = (ev) => {
-        if (!ev.candidate) {
-          if (fallbackTimer !== undefined) {
-            clearTimeout(fallbackTimer);
-            fallbackTimer = undefined;
-          }
-          resolve();
-          return;
-        }
+      timer = setTimeout(resolve, 900);
+      pc!.onicecandidate = (ev) => {
+        if (!ev.candidate) { if (timer !== undefined) { clearTimeout(timer); timer = undefined; } resolve(); return; }
         const raw = ev.candidate.candidate || '';
         if (raw.includes('.local')) hasMdns = true;
-        const typeMatch = /\btyp\s+(\w+)/.exec(raw);
-        if (typeMatch?.[1]) {
-          candidateTypes.add(typeMatch[1]);
-        } else if (ev.candidate.type) {
-          candidateTypes.add(ev.candidate.type);
-        }
+        const m = /\btyp\s+(\w+)/.exec(raw);
+        if (m?.[1]) types.add(m[1]);
+        else if (ev.candidate.type) types.add(ev.candidate.type);
       };
     });
 
@@ -57,43 +34,18 @@ export async function collectWebRTC(
     await pc.setLocalDescription(offer);
     await gatherDone;
 
-    const sdp = offer.sdp || '';
     const codecSet = new Set<string>();
-    for (const line of sdp.split(/\r?\n/)) {
+    for (const line of (offer.sdp || '').split(/\r?\n/)) {
       const m = /^a=rtpmap:\d+\s+([^\s]+)/.exec(line);
       if (m?.[1]) codecSet.add(m[1]);
     }
     const rtpCodecs = Array.from(codecSet).sort();
-    const sortedTypes = Array.from(candidateTypes).sort();
-    const sdpHash = hash64(rtpCodecs.join(',') + '|' + sortedTypes.join(','));
-
-    return {
-      status: 'ok',
-      value: {
-        supported: true,
-        rtpCodecs,
-        candidateTypes: sortedTypes,
-        hasMdns,
-        sdpHash
-      }
-    };
+    const candidateTypes = Array.from(types).sort();
+    return { status: 'ok', value: { supported: true, rtpCodecs, candidateTypes, hasMdns, sdpHash: hash64(`${rtpCodecs.join(',')}|${candidateTypes.join(',')}`) } };
   } catch (err) {
-    return {
-      status: 'error',
-      value: null,
-      error: err instanceof Error ? err.message : String(err)
-    };
+    return { status: 'error', value: null, error: errMsg(err) };
   } finally {
-    if (fallbackTimer !== undefined) {
-      clearTimeout(fallbackTimer);
-      fallbackTimer = undefined;
-    }
-    if (pc) {
-      try {
-        pc.close();
-      } catch {
-        // Ignore close errors
-      }
-    }
+    if (timer !== undefined) clearTimeout(timer);
+    if (pc) safe(() => { pc!.onicecandidate = null; pc!.close(); });
   }
 }

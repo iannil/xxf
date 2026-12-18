@@ -1,4 +1,5 @@
 node_modules/
 dist/
 coverage/
+.xxf-cache/
 .DS_Store
