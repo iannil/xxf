@@ -116,7 +116,10 @@ const REDTEAM_HTML = `<!doctype html>
         const t0 = performance.now();
         const tick = () => {
           const vals = Object.values(window.__xxfModule.getSnapshot().collectors ?? {});
-          if ((vals.length >= 11 && vals.every((c) => c.status !== 'pending')) || performance.now() - t0 > maxMs) return resolve(true);
+          if (vals.length >= 11 && vals.every((c) => c.status !== 'pending')) return resolve(true);
+          // settle-timeout surfacing (Task 8 carried pointer): the 10s cap firing is a
+          // different fact than normal settlement — mark it for the report gate.
+          if (performance.now() - t0 > maxMs) { window.__RT_SETTLE_TIMEOUT__ = true; return resolve(true); }
           setTimeout(tick, 40);
         };
         tick();
@@ -287,13 +290,15 @@ async function openHarness(browser, url) {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => { window.__RT_SETTLE_TIMEOUT__ = false; }); // reset before waitSettled (per-scenario flag)
   await page.evaluate(() => window.__RT_API__.waitSettled());
   return { context, page };
 }
 
 async function snapshotOf(page) {
   const s = await page.evaluate(() => window.__RT_API__.getSnapshot());
-  return { label: s.verdict.label, botScore: s.verdict.botScore, codes: s.verdict.codes, behavior: s.behavior };
+  const settleTimeout = await page.evaluate(() => window.__RT_SETTLE_TIMEOUT__ === true);
+  return { label: s.verdict.label, botScore: s.verdict.botScore, codes: s.verdict.codes, behavior: s.behavior, settleTimeout };
 }
 
 async function teleportClickPair(page, c) {
@@ -339,6 +344,7 @@ async function runStealthPatched({ browser, url }) {
   await context.addInitScript(STEALTH_INIT);
   const page = await context.newPage();
   await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => { window.__RT_SETTLE_TIMEOUT__ = false; }); // reset before waitSettled (per-scenario flag)
   await page.evaluate(() => window.__RT_API__.waitSettled());
   const c = centers().btn;
   await teleportClickPair(page, c);
@@ -465,12 +471,17 @@ async function runSliderEvasion({ browser, url }) {
   });
   const slCodes = ((res.verdict?.codes ?? [])).map(String).filter((c) => c.startsWith('sl.'));
   const anomalies = res.serverSliderReport?.anomalies ?? [];
+  const settleTimeout = await page.evaluate(() => window.__RT_SETTLE_TIMEOUT__ === true);
   await context.close();
   return {
     label: snap.verdict.label, botScore: snap.verdict.botScore, codes: snap.verdict.codes,
+    settleTimeout,
     server: {
       ok: slCodes.length >= 1 || anomalies.length >= 1,
       slCodes, anomalies,
+      // server-failure self-diagnosis (Task 8 carried pointer): a CI failure must print its cause.
+      valid: res.valid,
+      error: res.error ?? null,
       humanScore: res.serverSliderReport?.humanScore ?? null,
       label: res.verdict?.label ?? null
     }
@@ -535,6 +546,7 @@ async function runHumanizedBezier({ browser, url }) {
   await context.addInitScript(STEALTH_INIT);
   const page = await context.newPage();
   await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => { window.__RT_SETTLE_TIMEOUT__ = false; }); // reset before waitSettled (per-scenario flag)
   await page.evaluate(() => window.__RT_API__.waitSettled());
   const rng = mulberry32(fnv1a('humanized-bezier'));
   const cdp = await context.newCDPSession(page);
@@ -663,20 +675,43 @@ export async function main() {
       console.log('[xxf-redteam] smoke: label=%s botScore=%s codes=%j', snap.verdict.label, snap.verdict.botScore, snap.verdict.codes);
       await context.close();
     }
+    // ---------- Task 8 strict gate (brief Step 1) ----------
+    const withTimeout = (promise, ms, label) => {
+      let timer;
+      return Promise.race([
+        promise,
+        new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`${label} timed out after ${ms}ms`)), ms); })
+      ]).finally(() => clearTimeout(timer));
+    };
+
+    const rows = [];
+    const report = { generatedAt: new Date().toISOString(), calibrate, scenarios: [] };
+    let allPass = true;
+
     for (const sc of SCENARIOS) {
-      const observed = await sc.run({ browser, url });
-      const verdict = checkScenario(sc.spec, observed);
-      if (sc.spec.serverRequired && observed.server?.ok !== true) {
+      let observed, error = null;
+      try { observed = await withTimeout(sc.run({ browser, url }), 30000, sc.id); }
+      catch (e) { error = String(e && e.stack ? e.stack : e); }
+      const verdict = observed ? checkScenario(sc.spec, observed) : { pass: false, failures: [error ?? 'no observation'], soft: [] };
+      if (observed && sc.spec.serverRequired && observed.server?.ok !== true) {
         verdict.pass = false;
         verdict.failures.push(`server: no sl.* code or anomaly reproduced from live trail (${JSON.stringify(observed.server)})`);
       }
-      // sanctioned deviation from the brief (controller Ruling 3): Node's console.log
-      // lacks printf width flags, so the format string uses plain %s/%j separators.
-      console.log('[xxf-redteam] scenario=%s label=%s score=%s pass=%s codes=%j soft=%j',
-        sc.id, observed.label, observed.botScore, verdict.pass, observed.codes, verdict.soft);
-      if (!verdict.pass) console.log('  failures:', verdict.failures);
+      if (!verdict.pass) allPass = false;
+      rows.push({ scenario: sc.id, label: observed?.label ?? 'ERROR', score: observed?.botScore ?? '-', pass: verdict.pass, codes: observed?.codes ?? [] });
+      report.scenarios.push({ id: sc.id, spec: sc.spec, observed, verdict, error });
+      // sanctioned deviation from the brief (controller Ruling 3, carried from Task 6):
+      // Node's console.log lacks printf width flags (a verbatim `%-16s` prints literally),
+      // so the format string uses plain %s/%j separators — same fields, same order.
+      console.log('[xxf-redteam] scenario=%s label=%s score=%s server=%s verdict=%s',
+        sc.id, observed?.label ?? 'ERROR', observed?.botScore ?? '-', sc.spec.serverRequired ? (observed?.server?.ok ? 'ok' : 'FAIL') : '-', verdict.pass ? 'PASS' : 'FAIL');
+      if (!verdict.pass) console.log('  expected=%j observed codes=%j failures=%j', sc.spec, observed?.codes ?? [], verdict.failures);
     }
-    // full orchestration (CI entrypoint, exit codes, summaries) lands in Task 8
+
+    console.log('\n[xxf-redteam] %d/%d scenarios passed', rows.filter((r) => r.pass).length, rows.length);
+    fs.writeFileSync(path.join(DIST, 'redteam-report.json'), JSON.stringify(report, null, 2));
+    if (calibrate) { console.log('[xxf-redteam] calibrate mode: exit 0 regardless'); }
+    else if (!allPass) process.exitCode = 1;
   } finally {
     await browser.close();
     server.close();
