@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  VERDICT_LADDER, checkScenario, fnv1a, mulberry32, verdictMeets
+  VERDICT_LADDER, checkScenario, fnv1a, mulberry32, verdictMeets,
+  bezierPath, humanizeTimings, addTremor
 } from '../scripts/redteam-browser.mjs';
 
 describe('verdict ladder', () => {
@@ -61,5 +62,35 @@ describe('deterministic primitives', () => {
     expect(seq).toEqual(Array.from({ length: 8 }, () => b()));
     expect(seq.every((v) => v >= 0 && v < 1)).toBe(true);
     expect(Array.from({ length: 8 }, () => c())).not.toEqual(seq);
+  });
+});
+
+describe('humanizer geometry', () => {
+  it('bezierPath starts at p0 and lands exactly on p1 (with overshoot correction)', () => {
+    const rng = mulberry32(7);
+    const p0 = { x: 10, y: 10 }, p1 = { x: 200, y: 150 };
+    const pts = bezierPath(p0, p1, { segments: 20, overshootPx: 15, rng });
+    expect(pts[0].x).toBeCloseTo(p0.x, 6);
+    expect(pts[0].y).toBeCloseTo(p0.y, 6);
+    expect(pts[pts.length - 1].x).toBeCloseTo(p1.x, 6);
+    expect(pts[pts.length - 1].y).toBeCloseTo(p1.y, 6);
+    expect(pts.length).toBe(20 + 1 + 4); // bezier + corrective return
+  });
+  it('bezierPath is deterministic for a seeded rng', () => {
+    const a = bezierPath({ x: 0, y: 0 }, { x: 300, y: 200 }, { segments: 12, rng: mulberry32(9) });
+    const b = bezierPath({ x: 0, y: 0 }, { x: 300, y: 200 }, { segments: 12, rng: mulberry32(9) });
+    expect(a).toEqual(b);
+  });
+  it('humanizeTimings stay in [minMs, maxMs] and are deterministic', () => {
+    const t = humanizeTimings(20, mulberry32(3), { minMs: 12, maxMs: 24 });
+    expect(t.every((v) => v >= 12 && v <= 24)).toBe(true);
+    expect(t).toEqual(humanizeTimings(20, mulberry32(3), { minMs: 12, maxMs: 24 }));
+  });
+  it('addTremor keeps deterministic y offsets within a small band', () => {
+    const base = Array.from({ length: 30 }, (_, i) => ({ x: i * 10, y: 100 }));
+    const t = addTremor(base, mulberry32(11), { ampPx: 1.5, walkPx: 2 });
+    expect(t).toEqual(addTremor(base, mulberry32(11), { ampPx: 1.5, walkPx: 2 }));
+    expect(t.every((p, i) => Math.abs(p.y - 100) <= 1.5 + 2 + 0.01)).toBe(true);
+    expect(t.every((p, i) => Math.abs(p.x - base[i].x) < 1e-9)).toBe(true);
   });
 });

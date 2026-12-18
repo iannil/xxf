@@ -183,6 +183,81 @@ export async function waitBehaviorStable(page, capMs = 3000) {
   return JSON.parse(prev ?? '{}');
 }
 
+// ---------- 3.5 CDP injection helpers + humanizer ----------
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export { sleep };
+
+export async function cdpMove(cdp, x, y) {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
+}
+
+export async function cdpClick(cdp, x, y, { holdMs = 0, clickCount = 1 } = {}) {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount });
+  if (holdMs > 0) await sleep(holdMs);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount });
+}
+
+export async function cdpDrag(cdp, pts, dtFn) {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pts[0].x, y: pts[0].y, button: 'left', buttons: 1, clickCount: 1 });
+  for (let i = 1; i < pts.length; i++) {
+    await sleep(dtFn(i - 1));
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pts[i].x, y: pts[i].y, button: 'left', buttons: 1 });
+  }
+  const last = pts[pts.length - 1];
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: last.x, y: last.y, button: 'left', buttons: 0, clickCount: 1 });
+}
+
+export async function cdpKeyRun(cdp, text, { holdMsFn, gapMsFn }) {
+  for (const ch of text) {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: ch });
+    await sleep(holdMsFn());
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+    await sleep(gapMsFn());
+  }
+}
+
+export async function cdpWheel(cdp, x, y, deltaY) {
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY, button: 'none', buttons: 0 });
+}
+
+export function bezierPath(p0, p1, { segments = 24, overshootPx = 0, rng = Math.random } = {}) {
+  const dx = p1.x - p0.x, dy = p1.y - p0.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const nx = dy / dist, ny = dx / dist; // perpendicular unit
+  const c1 = { x: p0.x + dx * 0.3 + nx * dist * 0.12 * (rng() - 0.5), y: p0.y + dy * 0.3 + ny * dist * 0.12 * (rng() - 0.5) };
+  const c2 = { x: p0.x + dx * 0.7 + nx * dist * 0.18 * (rng() - 0.5), y: p0.y + dy * 0.7 + ny * dist * 0.18 * (rng() - 0.5) };
+  const end = overshootPx > 0 ? { x: p1.x + (dx / dist) * overshootPx, y: p1.y + (dy / dist) * overshootPx } : p1;
+  const pts = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments, it = 1 - t;
+    pts.push({
+      x: it * it * it * p0.x + 3 * it * it * t * c1.x + 3 * it * t * t * c2.x + t * t * t * end.x,
+      y: it * it * it * p0.y + 3 * it * it * t * c1.y + 3 * it * t * t * c2.y + t * t * t * end.y
+    });
+  }
+  if (overshootPx > 0) {
+    for (let i = 1; i <= 4; i++) {
+      const t = i / 4;
+      pts.push({ x: end.x + (p1.x - end.x) * t, y: end.y + (p1.y - end.y) * t });
+    }
+  }
+  return pts;
+}
+
+export function humanizeTimings(n, rng, { minMs = 12, maxMs = 24 } = {}) {
+  return Array.from({ length: n }, () => minMs + rng() * (maxMs - minMs));
+}
+
+export function addTremor(pts, rng, { freqHz = 9, ampPx = 1.5, walkPx = 2, dtMs = 16 } = {}) {
+  let walk = 0;
+  return pts.map((p, i) => {
+    walk = Math.max(-walkPx, Math.min(walkPx, walk + (rng() - 0.5) * 0.8));
+    const t = (i * dtMs) / 1000;
+    return { x: p.x, y: p.y + Math.sin(2 * Math.PI * freqHz * t) * ampPx * (0.5 + rng() * 0.5) + walk };
+  });
+}
+
 // ---------- 4. scenario registry (filled in Tasks 4–7) ----------
 
 export const SCENARIOS = [];
