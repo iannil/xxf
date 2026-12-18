@@ -79,4 +79,27 @@ describe('behavior/slider', () => {
     expect(manyReport.compactTrail.length).toBe(32);
     expect(manyReport.completed).toBe(false);
   });
+
+  it('flags synthetic curved drag with uniform dt cadence, zero movementX/Y, and no prior pointer approach', () => {
+    const session = createSliderSession(220, undefined, () => false);
+    session.start(10, 40, 1000);
+    const totalSteps = 20;
+    for (let i = 1; i <= totalSteps; i++) {
+      const p = i / totalSteps;
+      const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      const x = 10 + eased * 220;
+      const y = 40 + Math.sin(p * Math.PI * 2) * 3;
+      // Uniform 25ms cadence + CDP zero movementX/Y
+      session.move(x, y, 1000 + i * 25, 0, 0);
+    }
+    const report = session.end(230, 40, 1000 + (totalSteps + 1) * 25);
+
+    expect(report.dtCv).toBeLessThan(0.08);
+    expect(report.zeroMovementRatio).toBeGreaterThanOrEqual(0.8);
+    expect(report.approachedBeforeDrag).toBe(false);
+    expect(report.anomalies).toEqual(
+      expect.arrayContaining(['uniform-dt-cadence', 'zero-movement-delta', 'no-approach-before-drag'])
+    );
+    expect(report.humanScore).toBeLessThan(45);
+  });
 });

@@ -110,31 +110,52 @@ export function mountSliderLab(
       return;
     }
     const scoreCls = report.humanScore >= 70 ? 'ok' : report.humanScore >= 45 ? 'warn' : 'danger';
+    const anomalyText = report.anomalies.length > 0 ? report.anomalies.join(', ') : 'none';
     metricsEl.innerHTML = `
       <div class="metric-box">
         <div class="metric-label">Human Score</div>
         <div class="metric-value"><span class="badge ${scoreCls}">${report.humanScore} / 100</span></div>
       </div>
       <div class="metric-box">
-        <div class="metric-label">Duration / Points</div>
-        <div class="metric-value">${report.durationMs}ms / ${report.pointCount} pts</div>
+        <div class="metric-label">Duration / dt CV</div>
+        <div class="metric-value">${report.durationMs}ms · ${report.pointCount}pts · dtCv=${report.dtCv}</div>
       </div>
       <div class="metric-box">
-        <div class="metric-label">Y-Jitter / Linearity</div>
-        <div class="metric-value">std=${report.yDeviationStd}px · lin=${report.linearity}</div>
+        <div class="metric-label">Y-Jitter / Zero MoveXY</div>
+        <div class="metric-value">std=${report.yDeviationStd}px · zm=${Math.round(report.zeroMovementRatio * 100)}%</div>
       </div>
       <div class="metric-box">
-        <div class="metric-label">Status / Overshoot</div>
-        <div class="metric-value">${report.completed ? 'ALIGNED ✓' : 'MISSED'} · +${report.overshootPx}px</div>
+        <div class="metric-label">Anomalies / Align</div>
+        <div class="metric-value">${report.completed ? 'ALIGNED ✓' : 'MISSED'} · ${anomalyText}</div>
       </div>
     `;
   };
 
   let dragging = false;
   let startClientX = 0;
+  let resetTimer: ReturnType<typeof setTimeout> | null = null;
   let activeSession: ReturnType<RiskSDK['createSliderSession']> | null = null;
 
+  const clearResetTimer = () => {
+    if (resetTimer !== null) {
+      clearTimeout(resetTimer);
+      resetTimer = null;
+    }
+  };
+
+  const scheduleThumbReturn = () => {
+    clearResetTimer();
+    resetTimer = setTimeout(() => {
+      resetTimer = null;
+      if (!dragging) {
+        thumb.style.left = '3px';
+        fill.style.width = '0px';
+      }
+    }, 650);
+  };
+
   thumb.addEventListener('pointerdown', (ev) => {
+    clearResetTimer();
     dragging = true;
     startClientX = ev.clientX;
     thumb.style.left = '3px';
@@ -150,7 +171,7 @@ export function mountSliderLab(
     const dx = Math.max(0, Math.min(maxOffset, ev.clientX - startClientX));
     thumb.style.left = `${3 + dx}px`;
     fill.style.width = `${dx + 20}px`;
-    activeSession.move(ev.clientX, ev.clientY, ev.timeStamp);
+    activeSession.move(ev.clientX, ev.clientY, ev.timeStamp, ev.movementX, ev.movementY);
   });
 
   const finishDrag = (ev: PointerEvent) => {
@@ -160,23 +181,26 @@ export function mountSliderLab(
     activeSession = null;
     renderReport(report);
     onReport(report);
+    scheduleThumbReturn();
   };
 
   thumb.addEventListener('pointerup', finishDrag);
   thumb.addEventListener('pointercancel', finishDrag);
 
   container.querySelector('#btn-reset-slider')?.addEventListener('click', () => {
+    clearResetTimer();
     positionTarget();
     renderReport(null);
   });
 
   container.querySelector('#btn-sim-bot')?.addEventListener('click', () => {
+    clearResetTimer();
     const session = getSdk().createSliderSession(targetDistance);
     const t0 = performance.now();
     session.start(0, 24, t0);
     const steps = 20;
     for (let i = 1; i <= steps; i++) {
-      session.move((targetDistance * i) / steps, 24, t0 + i * 9);
+      session.move((targetDistance * i) / steps, 24, t0 + i * 9, 0, 0);
     }
     const report = session.end(targetDistance, 24, t0 + (steps + 1) * 9);
     const maxOffset = Math.max(1, track.clientWidth - 48);
@@ -185,6 +209,7 @@ export function mountSliderLab(
     fill.style.width = `${visualOffset + 20}px`;
     renderReport(report);
     onReport(report);
+    scheduleThumbReturn();
   });
 
   window.addEventListener('resize', clampToTrack);

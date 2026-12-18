@@ -4,6 +4,7 @@ import { renderAudioBar } from './components/audioBar';
 import { renderCollectorGrid } from './components/collectorGrid';
 import { mountSliderLab } from './components/sliderLab';
 import { mountTokenPanel } from './components/tokenPanel';
+import { renderVerdictBar } from './components/verdictBar';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML = `
@@ -15,6 +16,7 @@ app.innerHTML = `
       </div>
       <span class="badge neutral">Zero Runtime Deps · window.__fyModule</span>
     </header>
+    <section id="verdict-bar-slot"></section>
     <section id="audio-bar-slot"></section>
     <section class="split-grid">
       <div class="panel" id="slider-lab-slot"></div>
@@ -24,6 +26,7 @@ app.innerHTML = `
   </div>
 `;
 
+const verdictBarSlot = document.querySelector<HTMLElement>('#verdict-bar-slot')!;
 const audioBarSlot = document.querySelector<HTMLElement>('#audio-bar-slot')!;
 const sliderLabSlot = document.querySelector<HTMLElement>('#slider-lab-slot')!;
 const tokenPanelSlot = document.querySelector<HTMLElement>('#token-panel-slot')!;
@@ -36,6 +39,7 @@ let booting = false;
 const tokenControls = mountTokenPanel(tokenPanelSlot, () => sdk);
 
 const renderAll = (snapshot: RiskSnapshot) => {
+  renderVerdictBar(verdictBarSlot, snapshot);
   renderAudioBar(audioBarSlot, snapshot, {
     onResume: () => {
       void sdk.resumeAudio();

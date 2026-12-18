@@ -9,6 +9,7 @@ export interface AutomationFingerprint {
     automationGlobals: string[];
     nativeToStringTampered: boolean;
     coarsePerformanceClock: boolean;
+    cdpRuntimeDetected: boolean;
   };
 }
 
@@ -60,9 +61,34 @@ export function collectAutomation(): CollectorExecutionOutput<AutomationFingerpr
 
   let coarsePerformanceClock = false;
   if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
-    const t0 = performance.now();
-    const t1 = performance.now();
-    coarsePerformanceClock = Number.isInteger(t0) && Number.isInteger(t1);
+    const samples: number[] = [];
+    let spin = 0;
+    for (let i = 0; i < 6; i++) {
+      samples.push(performance.now());
+      for (let k = 0; k < 250; k++) spin += k;
+    }
+    void spin;
+    coarsePerformanceClock = samples.every((s) => Number.isInteger(s));
+  }
+
+  // CDP Runtime.enable / DevTools serialization side-channel:
+  // When DevTools or CDP Runtime.enable is active, logging an Error forces V8 inspector
+  // serialization which invokes the custom `stack` getter.
+  let cdpRuntimeDetected = false;
+  if (typeof console !== 'undefined' && typeof console.debug === 'function') {
+    try {
+      const probe = new Error();
+      Object.defineProperty(probe, 'stack', {
+        configurable: true,
+        get() {
+          cdpRuntimeDetected = true;
+          return '';
+        }
+      });
+      console.debug(probe);
+    } catch {
+      // Ignore restricted console
+    }
   }
 
   let riskMask = 0;
@@ -72,6 +98,7 @@ export function collectAutomation(): CollectorExecutionOutput<AutomationFingerpr
   if (automationGlobals.length > 0) riskMask |= 1 << 3;
   if (nativeToStringTampered) riskMask |= 1 << 4;
   if (coarsePerformanceClock) riskMask |= 1 << 5;
+  if (cdpRuntimeDetected) riskMask |= 1 << 6;
 
   return {
     status: 'ok',
@@ -83,7 +110,8 @@ export function collectAutomation(): CollectorExecutionOutput<AutomationFingerpr
         zeroOuterSize,
         automationGlobals: automationGlobals.sort(),
         nativeToStringTampered,
-        coarsePerformanceClock
+        coarsePerformanceClock,
+        cdpRuntimeDetected
       }
     }
   };

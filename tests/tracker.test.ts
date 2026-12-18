@@ -82,4 +82,116 @@ describe('behavior/tracker', () => {
     // Repeated stop() is idempotent
     tracker.stop();
   });
+
+  it('detects cursor teleportation, click without approach, exact center clicks, and zero movementX/Y', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const btn = document.createElement('button');
+    btn.getBoundingClientRect = () =>
+      ({
+        left: 100,
+        top: 100,
+        width: 120,
+        height: 40,
+        right: 220,
+        bottom: 140,
+        x: 100,
+        y: 100,
+        toJSON: () => ({})
+      }) as DOMRect;
+    document.body.appendChild(btn);
+
+    const tracker = createBehaviorTracker();
+    tracker.start();
+
+    // 1. Click exact button center (160, 120) with zero prior pointermove -> clickWithoutApproach + centerClick
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 160, clientY: 120, detail: 1 }));
+
+    // 2. Move cursor across screen with movementX=0, movementY=0 (CDP-style)
+    for (let i = 0; i < 8; i++) {
+      vi.advanceTimersByTime(20);
+      const ev = new MouseEvent('pointermove', { bubbles: true, clientX: 10 + i * 12, clientY: 10 + i * 5 });
+      Object.defineProperty(ev, 'movementX', { value: 0 });
+      Object.defineProperty(ev, 'movementY', { value: 0 });
+      window.dispatchEvent(ev);
+    }
+
+    // 3. Teleport >120px away from last pointer (94, 45) directly to button center (160, 120)? Use (400, 300) for clear >120px jump
+    vi.advanceTimersByTime(30);
+    btn.getBoundingClientRect = () =>
+      ({
+        left: 340,
+        top: 280,
+        width: 120,
+        height: 40,
+        right: 460,
+        bottom: 320,
+        x: 340,
+        y: 280,
+        toJSON: () => ({})
+      }) as DOMRect;
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 400, clientY: 300, detail: 1 }));
+
+    const summary = tracker.getSummary();
+    expect(summary.clickWithoutApproachCount).toBe(1);
+    expect(summary.teleportCount).toBeGreaterThanOrEqual(1);
+    expect(summary.centerClickCount).toBe(2);
+    expect(summary.centerClickRatio).toBe(1);
+    expect(summary.rawPointerMoves).toBeGreaterThanOrEqual(7);
+    expect(summary.zeroMovementRatio).toBeGreaterThanOrEqual(0.8);
+
+    tracker.stop();
+    btn.remove();
+  });
+
+  it('does not flag natural approaching pointer moves with non-zero movementX/Y and off-center click', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const btn = document.createElement('button');
+    btn.getBoundingClientRect = () =>
+      ({
+        left: 100,
+        top: 100,
+        width: 120,
+        height: 40,
+        right: 220,
+        bottom: 140,
+        x: 100,
+        y: 100,
+        toJSON: () => ({})
+      }) as DOMRect;
+    document.body.appendChild(btn);
+
+    const tracker = createBehaviorTracker();
+    tracker.start();
+
+    let prevX = 110;
+    let prevY = 105;
+    for (let i = 1; i <= 8; i++) {
+      vi.advanceTimersByTime(16 + (i % 3) * 4);
+      const nextX = prevX + 4;
+      const nextY = prevY + 2;
+      const ev = new MouseEvent('pointermove', { bubbles: true, clientX: nextX, clientY: nextY });
+      Object.defineProperty(ev, 'movementX', { value: nextX - prevX });
+      Object.defineProperty(ev, 'movementY', { value: nextY - prevY });
+      window.dispatchEvent(ev);
+      prevX = nextX;
+      prevY = nextY;
+    }
+
+    vi.advanceTimersByTime(25);
+    // Click off-center (center is 160,120; click at 142,121)
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 142, clientY: 121, detail: 1 }));
+
+    const summary = tracker.getSummary();
+    expect(summary.clickWithoutApproachCount).toBe(0);
+    expect(summary.teleportCount).toBe(0);
+    expect(summary.centerClickCount).toBe(0);
+    expect(summary.zeroMovementRatio).toBe(0);
+
+    tracker.stop();
+    btn.remove();
+  });
 });

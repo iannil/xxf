@@ -82,6 +82,54 @@ body {
 .audio-bar.is-running { border-left-color: var(--danger); }
 .audio-bar.is-closed { border-left-color: var(--ok); }
 
+.verdict-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  border-left: 4px solid var(--ok);
+}
+
+.verdict-bar.is-human { border-left-color: var(--ok); }
+.verdict-bar.is-suspicious { border-left-color: var(--warn); }
+.verdict-bar.is-bot {
+  border-left-color: var(--danger);
+  background: linear-gradient(90deg, rgba(239, 68, 68, 0.1) 0%, var(--surface) 45%);
+}
+
+.verdict-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 420px;
+}
+
+.verdict-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.verdict-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.verdict-clean {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.verdict-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;

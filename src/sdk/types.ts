@@ -73,6 +73,7 @@ export interface AudioCollectorValue {
 export interface BehaviorSummary {
   dwellMs: number;
   pointerMoves: number;
+  rawPointerMoves: number;
   clicks: number;
   keyPresses: number;
   scrolls: number;
@@ -81,12 +82,19 @@ export interface BehaviorSummary {
   trustedRatio: number;
   pointerEntropy: number;
   keyIntervalStdMs: number;
+  teleportCount: number;
+  clickWithoutApproachCount: number;
+  centerClickCount: number;
+  centerClickRatio: number;
+  zeroMovementRatio: number;
 }
 
 export interface SliderPoint {
   x: number;
   y: number;
   t: number;
+  mx?: number;
+  my?: number;
 }
 
 export interface SliderReport {
@@ -101,6 +109,10 @@ export interface SliderReport {
   yDeviationStd: number;
   linearity: number;
   overshootPx: number;
+  dtCv: number;
+  zeroMovementRatio: number;
+  approachedBeforeDrag: boolean;
+  anomalies: string[];
   humanScore: number;
   compactTrail: Array<[number, number, number]>;
   points: SliderPoint[];
@@ -108,9 +120,17 @@ export interface SliderReport {
 
 export interface SliderSession {
   start(x: number, y: number, t?: number): void;
-  move(x: number, y: number, t?: number): void;
+  move(x: number, y: number, t?: number, mx?: number, my?: number): void;
   end(x: number, y: number, t?: number): SliderReport;
   getPoints(): SliderPoint[];
+}
+
+export type RiskVerdictLabel = 'HUMAN' | 'SUSPICIOUS' | 'BOT_OR_AI';
+
+export interface RiskVerdict {
+  label: RiskVerdictLabel;
+  botScore: number;
+  reasons: string[];
 }
 
 export interface RiskSnapshot {
@@ -122,6 +142,7 @@ export interface RiskSnapshot {
   persistedUid: string | null;
   compositeHash: string;
   automationMask: number;
+  verdict: RiskVerdict;
   collectors: Record<CollectorId, CollectorResult>;
   behavior: BehaviorSummary;
   lastSlider: SliderReport | null;

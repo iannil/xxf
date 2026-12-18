@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRiskSDK, decodeToken, uninstallGlobalFacade } from '../src/sdk';
 
 function installSimpleMockAudioContext(
@@ -419,5 +419,49 @@ describe('RiskEngine + fireyejs facade', () => {
     await sdkB.destroy();
     expect(w.__fyModule).toBeUndefined();
     expect(w.getFyToken).toBeUndefined();
+  });
+
+  it('computes BOT_OR_AI verdict when CDP Runtime.enable & synthetic behavior signals fire and embeds bs/br into FY token', async () => {
+    const debugSpy = vi.spyOn(console, 'debug').mockImplementation((arg: unknown) => {
+      if (arg instanceof Error) {
+        void arg.stack;
+      }
+    });
+
+    const sdk = createRiskSDK({ appKey: 'verdict-test', asyncTimeoutMs: 100 });
+    sdk.init();
+    await sdk.ready(300);
+
+    // Simulate click without pointer approach on exact element center
+    const btn = document.createElement('button');
+    btn.getBoundingClientRect = () =>
+      ({
+        left: 50,
+        top: 50,
+        width: 100,
+        height: 40,
+        right: 150,
+        bottom: 90,
+        x: 50,
+        y: 50,
+        toJSON: () => ({})
+      }) as DOMRect;
+    document.body.appendChild(btn);
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 100, clientY: 70, detail: 1 }));
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 100, clientY: 70, detail: 1 }));
+
+    const snap = sdk.getSnapshot();
+    expect(snap.verdict.label).toBe('BOT_OR_AI');
+    expect(snap.verdict.botScore).toBeGreaterThanOrEqual(50);
+    expect(snap.verdict.reasons.some((r) => /CDP/i.test(r))).toBe(true);
+
+    const decodedFy = decodeToken<{ bs: number; br: string[] }>(sdk.getFyToken('login'));
+    expect(decodedFy.valid).toBe(true);
+    expect(decodedFy.payload?.bs).toBe(snap.verdict.botScore);
+    expect(decodedFy.payload?.br.length).toBeGreaterThan(0);
+
+    btn.remove();
+    debugSpy.mockRestore();
+    await sdk.destroy();
   });
 });

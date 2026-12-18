@@ -22,6 +22,7 @@ import {
   ALL_COLLECTOR_IDS,
   SDK_VERSION,
   type AudioCollectorValue,
+  type BehaviorSummary,
   type CollectorId,
   type CollectorResult,
   type FireyeModuleFacade,
@@ -29,6 +30,7 @@ import {
   type RiskSDK,
   type RiskSDKOptions,
   type RiskSnapshot,
+  type RiskVerdict,
   type SliderReport,
   type SliderSession
 } from '../types';
@@ -91,7 +93,6 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
   const asyncTimeoutMs = options.asyncTimeoutMs ?? 1500;
 
   let collectors = createInitialCollectors();
-  const tracker = createBehaviorTracker();
   const listeners = new Set<(snapshot: RiskSnapshot) => void>();
 
   let audioController: AudioCollectorController | null = null;
@@ -117,6 +118,90 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     return val?.riskMask ?? 0;
   };
 
+  const computeVerdict = (behavior: BehaviorSummary): RiskVerdict => {
+    let botScore = 0;
+    const reasons: string[] = [];
+
+    const auto = collectors.automation.value as AutomationFingerprint | null;
+    if (auto) {
+      if (auto.flags.webdriver) {
+        botScore += 45;
+        reasons.push('navigator.webdriver === true');
+      }
+      if (auto.flags.headlessUa) {
+        botScore += 40;
+        reasons.push('Headless / automation User-Agent');
+      }
+      if (auto.flags.automationGlobals.length > 0) {
+        botScore += 45;
+        reasons.push(`Automation globals: ${auto.flags.automationGlobals.join(', ')}`);
+      }
+      if (auto.flags.cdpRuntimeDetected) {
+        botScore += 45;
+        reasons.push('CDP Runtime.enable side-channel triggered');
+      }
+      if (auto.flags.zeroOuterSize) {
+        botScore += 25;
+        reasons.push('Zero outer window dimensions');
+      }
+      if (auto.flags.nativeToStringTampered) {
+        botScore += 30;
+        reasons.push('Function.prototype.toString tampered');
+      }
+    }
+
+    if (behavior.totalEvents >= 3 && behavior.trustedRatio < 0.5) {
+      botScore += 35;
+      reasons.push(`Untrusted synthetic DOM events (${Math.round(behavior.trustedRatio * 100)}% trusted)`);
+    }
+    if (behavior.teleportCount > 0) {
+      botScore += Math.min(40, behavior.teleportCount * 22);
+      reasons.push(`Cursor teleported without path (${behavior.teleportCount}x)`);
+    }
+    if (behavior.clickWithoutApproachCount >= 2) {
+      botScore += 30;
+      reasons.push(`Clicks without pointer approach (${behavior.clickWithoutApproachCount}x)`);
+    } else if (behavior.clickWithoutApproachCount === 1) {
+      botScore += 18;
+      reasons.push('Clicked without prior pointer approach (1x)');
+    }
+    if (behavior.clicks >= 2 && behavior.centerClickRatio >= 0.6) {
+      botScore += 28;
+      reasons.push(`Exact element-center clicks (${behavior.centerClickCount}/${behavior.clicks})`);
+    }
+    if (behavior.rawPointerMoves >= 8 && behavior.zeroMovementRatio >= 0.75) {
+      botScore += 30;
+      reasons.push(`CDP-like pointermove: movementX/Y=0 (${Math.round(behavior.zeroMovementRatio * 100)}%)`);
+    }
+
+    if (lastSlider) {
+      if (lastSlider.humanScore < 45) {
+        botScore += 30;
+        const detail = lastSlider.anomalies.length > 0 ? `: ${lastSlider.anomalies.join(', ')}` : '';
+        reasons.push(`Slider trajectory synthetic (${lastSlider.humanScore}/100${detail})`);
+      } else {
+        if (lastSlider.anomalies.includes('uniform-dt-cadence')) {
+          botScore += 20;
+          reasons.push(`Uniform slider timing interval (dtCv=${lastSlider.dtCv})`);
+        }
+        if (lastSlider.anomalies.includes('zero-movement-delta')) {
+          botScore += 20;
+          reasons.push('Slider drag missing hardware movementX/Y');
+        }
+        if (lastSlider.anomalies.includes('no-approach-before-drag')) {
+          botScore += 15;
+          reasons.push('Slider grabbed without pointer approach');
+        }
+      }
+    }
+
+    botScore = Math.max(0, Math.min(100, Math.round(botScore)));
+    const label = botScore >= 50 ? 'BOT_OR_AI' : botScore >= 25 ? 'SUSPICIOUS' : 'HUMAN';
+    return { label, botScore, reasons };
+  };
+
+  let tracker!: ReturnType<typeof createBehaviorTracker>;
+
   const buildSnapshot = (): RiskSnapshot => {
     const uid = computeUid();
     const stableSettled = STABLE_UID_COLLECTORS.every(
@@ -132,6 +217,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     for (const id of ALL_COLLECTOR_IDS) {
       copy[id] = { ...collectors[id] };
     }
+    const behavior = tracker.getSummary();
     return {
       version: SDK_VERSION,
       appKey,
@@ -141,8 +227,9 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       persistedUid,
       compositeHash: computeCompositeHash(),
       automationMask: getAutomationMask(),
+      verdict: computeVerdict(behavior),
       collectors: copy,
-      behavior: tracker.getSummary(),
+      behavior,
       lastSlider
     };
   };
@@ -157,6 +244,10 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       }
     }
   };
+
+  tracker = createBehaviorTracker(() => {
+    if (initialized) notify();
+  });
 
   const updateCollector = (result: CollectorResult, expectedEpoch: number) => {
     if (expectedEpoch !== epoch || !initialized) return;
@@ -183,6 +274,9 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       uid: snap.uid,
       au: audioVal?.state ?? snap.collectors.audio.status,
       am: snap.automationMask,
+      bs: snap.verdict.botScore,
+      vl: snap.verdict.label,
+      br: snap.verdict.reasons,
       fp,
       st,
       bh: {
@@ -191,7 +285,11 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
         ck: snap.behavior.clicks,
         kp: snap.behavior.keyPresses,
         tr: snap.behavior.trustedRatio,
-        pe: snap.behavior.pointerEntropy
+        pe: snap.behavior.pointerEntropy,
+        tp: snap.behavior.teleportCount,
+        na: snap.behavior.clickWithoutApproachCount,
+        cc: snap.behavior.centerClickRatio,
+        zm: snap.behavior.zeroMovementRatio
       },
       sl: snap.lastSlider
         ? {
@@ -199,7 +297,9 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
             ms: snap.lastSlider.durationMs,
             hs: snap.lastSlider.humanScore,
             yd: snap.lastSlider.yDeviationStd,
-            ln: snap.lastSlider.linearity
+            ln: snap.lastSlider.linearity,
+            dtCv: snap.lastSlider.dtCv,
+            an: snap.lastSlider.anomalies
           }
         : null
     };
@@ -230,6 +330,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       v: 1,
       ts: Date.now(),
       sc: scene,
+      vd: snap.verdict,
       bh: snap.behavior,
       sl: snap.lastSlider
         ? {
@@ -243,6 +344,10 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
             yDeviationStd: snap.lastSlider.yDeviationStd,
             linearity: snap.lastSlider.linearity,
             overshootPx: snap.lastSlider.overshootPx,
+            dtCv: snap.lastSlider.dtCv,
+            zeroMovementRatio: snap.lastSlider.zeroMovementRatio,
+            approachedBeforeDrag: snap.lastSlider.approachedBeforeDrag,
+            anomalies: snap.lastSlider.anomalies,
             humanScore: snap.lastSlider.humanScore,
             compactTrail: snap.lastSlider.compactTrail
           }
@@ -333,10 +438,14 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     getRiskHeaders,
 
     createSliderSession(targetDistance: number): SliderSession {
-      return buildSliderSession(targetDistance, (report) => {
-        lastSlider = report;
-        notify();
-      });
+      return buildSliderSession(
+        targetDistance,
+        (report) => {
+          lastSlider = report;
+          notify();
+        },
+        (x, y) => tracker.hasRecentApproach(x, y)
+      );
     },
 
     getLastSliderReport: () => lastSlider,

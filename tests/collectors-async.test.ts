@@ -158,6 +158,28 @@ describe('async & automation collectors', () => {
     );
   });
 
+  it('detects CDP Runtime.enable side-channel via console.debug stack getter', async () => {
+    const debugSpy = vi.spyOn(console, 'debug').mockImplementation((arg: unknown) => {
+      if (arg instanceof Error) {
+        // Simulate Chromium DevTools / CDP Runtime.enable reading Error.stack during serialization
+        void arg.stack;
+      }
+    });
+
+    const detected = await runCollector('automation', collectAutomation);
+    expect(detected.status).toBe('ok');
+    expect(detected.value?.flags.cdpRuntimeDetected).toBe(true);
+    expect((detected.value?.riskMask ?? 0) & (1 << 6)).toBe(1 << 6);
+
+    debugSpy.mockImplementation(() => {
+      // Normal browser with DevTools closed does not read Error.stack
+    });
+    const clean = await runCollector('automation', collectAutomation);
+    expect(clean.status).toBe('ok');
+    expect(clean.value?.flags.cdpRuntimeDetected).toBe(false);
+    expect((clean.value?.riskMask ?? 0) & (1 << 6)).toBe(0);
+  });
+
   it('exports STABLE_UID_COLLECTORS from collector registry', () => {
     expect(STABLE_UID_COLLECTORS).toEqual([
       'navigator',
