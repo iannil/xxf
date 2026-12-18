@@ -1,5 +1,6 @@
 import { ALL_COLLECTOR_IDS, type AudioCollectorValue, type RiskSnapshot } from '../../sdk';
 import type { CanvasFingerprint } from '../../sdk/collectors/canvas';
+import { DICT, type Copy } from '../i18n';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]);
@@ -10,13 +11,13 @@ function drawWave(canvas: HTMLCanvasElement, samples: number[]): void {
   if (!ctx || !samples.length) return;
   const { width: w, height: h } = canvas;
   ctx.clearRect(0, 0, w, h);
-  ctx.strokeStyle = 'rgba(143, 163, 189, 0.25)'; ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
-  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.6; ctx.beginPath();
+  ctx.strokeStyle = '#e5e4df'; ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+  ctx.strokeStyle = '#18181b'; ctx.lineWidth = 1.4; ctx.beginPath();
   samples.forEach((v, i) => { const x = (i / Math.max(1, samples.length - 1)) * w, y = h / 2 - v * (h * 0.42); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
   ctx.stroke();
 }
 
-export function renderCollectorGrid(container: HTMLElement, snapshot: RiskSnapshot): void {
+export function renderCollectorGrid(container: HTMLElement, snapshot: RiskSnapshot, t: Copy = DICT.zh): void {
   const openIds = new Set(Array.from(container.querySelectorAll<HTMLDetailsElement>('details[data-collector-id][open]'), (el) => el.dataset.collectorId!).filter(Boolean));
   const okCount = ALL_COLLECTOR_IDS.filter((id) => snapshot.collectors[id].status === 'ok').length;
   const cards = ALL_COLLECTOR_IDS.map((id) => {
@@ -26,23 +27,24 @@ export function renderCollectorGrid(container: HTMLElement, snapshot: RiskSnapsh
       : id === 'audio' && res.value
         ? `<canvas class="wave-canvas" data-audio-wave="1" width="320" height="72"></canvas><div class="collector-meta"><span>rate=${(res.value as AudioCollectorValue).sampleRate ?? '-'}Hz</span><span>sum=${(res.value as AudioCollectorValue).sampleSum ?? '-'}</span><span>rms=${(res.value as AudioCollectorValue).rms ?? '-'}</span></div>`
         : '';
-    const displayVal = id === 'canvas' && res.value ? { ...(res.value as Record<string, unknown>), dataUrl: '<omitted image preview>' } : res.value;
+    const displayVal = id === 'canvas' && res.value ? { ...(res.value as Record<string, unknown>), dataUrl: '<omitted>' } : res.value;
     return `<div class="collector-card">
       <div class="collector-head"><span class="collector-name">${id}</span><span class="badge ${badgeCls(res.status)}">${esc(res.status)}</span></div>
       <div class="collector-meta"><span>hash: ${res.hash || '—'}</span><span>${res.durationMs}ms</span></div>${visual}
-      ${res.error ? `<div style="color:#fca5a5;font-size:0.78rem;">${esc(res.error)}</div>` : ''}
-      <details data-collector-id="${esc(id)}"${openIds.has(id) ? ' open' : ''}><summary style="cursor:pointer;font-size:0.8rem;color:var(--muted);">查看采集详情</summary><pre>${esc(JSON.stringify(displayVal, null, 2))}</pre></details>
+      ${res.error ? `<div class="collector-err">${esc(res.error)}</div>` : ''}
+      <details data-collector-id="${esc(id)}"${openIds.has(id) ? ' open' : ''}><summary>${esc(t.details)}</summary><pre>${esc(JSON.stringify(displayVal, null, 2))}</pre></details>
     </div>`;
   }).join('');
 
   const { behavior: b } = snapshot;
+  const hasFacade = typeof (window as unknown as { __xxfModule?: unknown }).__xxfModule !== 'undefined';
   const metrics = [
-    ['Device UID (128-bit)', snapshot.uid], ['Composite Fingerprint Hash', snapshot.compositeHash],
-    ['Behavior Telemetry', `moves=${b.pointerMoves} clicks=${b.clicks} trusted=${Math.round(b.trustedRatio * 100)}%`],
-    ['Global Facade', typeof (window as unknown as { __xxfModule?: unknown }).__xxfModule !== 'undefined' ? 'window.__xxfModule ✓' : 'unmounted']
-  ].map(([k, v]) => `<div class="metric-box"><div class="metric-label">${k}</div><div class="metric-value">${v}</div></div>`).join('');
+    [t.mUid, snapshot.uid], [t.mHash, snapshot.compositeHash],
+    [t.mBehavior, `moves=${b.pointerMoves} clicks=${b.clicks} trusted=${Math.round(b.trustedRatio * 100)}%`],
+    [t.mFacade, `window.__xxfModule · ${hasFacade ? t.mounted : t.unmounted}`]
+  ].map(([k, v]) => `<div class="metric-box"><div class="metric-label">${esc(k)}</div><div class="metric-value">${esc(v)}</div></div>`).join('');
 
-  container.innerHTML = `<div class="panel-title"><span>11 项设备与浏览器指纹探针（${okCount}/${ALL_COLLECTOR_IDS.length} 就绪）</span><span class="badge ${snapshot.automationMask === 0 ? 'ok' : 'danger'}">automationMask: 0x${snapshot.automationMask.toString(16)}</span></div>
+  container.innerHTML = `<div class="panel-title"><span>${esc(t.probesTitle)} (${okCount}/${ALL_COLLECTOR_IDS.length} ${esc(t.readySuffix)})</span><span class="badge ${snapshot.automationMask === 0 ? 'ok' : 'danger'}">mask 0x${snapshot.automationMask.toString(16)}</span></div>
     <div class="summary-strip" style="margin-bottom:14px;">${metrics}</div><div class="collector-grid">${cards}</div>`;
 
   const waveCanvas = container.querySelector<HTMLCanvasElement>('canvas[data-audio-wave="1"]');

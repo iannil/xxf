@@ -11,7 +11,7 @@
 [![IIFE Gzip: 16.7 kB](https://img.shields.io/badge/IIFE%20gzip-16.7%20kB-0284c7?style=flat-square)](#构建产物与常用命令)
 [![Tests: 89 Passing](https://img.shields.io/badge/tests-89%20passing-22c55e?style=flat-square)](#构建产物与常用命令)
 
-![小旋风 XXF 交互式风控实验室](./assets/demo-preview.png)
+![小旋风 XXF 交互式风控实验室](./assets/demo-preview-zh.png)
 
 传统反爬脚本只检查 `navigator.webdriver`，面对跑在真实 Chromium WebView 中的隐身 AI 浏览器代理几乎失效。**小旋风（XXF）** 融合 11 项故障隔离的硬件与浏览器指纹探针（生产环境走无占流 `OfflineAudioContext`，实验室模式支持实时 `AudioContext` 占流复现）和 4 层 CDP / 光标运动学检测，并将结果封包为带 SHA-256-CTR + 128-bit HMAC-SHA256 认证的 `XXF1!` / `BH1!` / `UID1.` 风控请求头——**全链路零第三方运行时依赖**。
 

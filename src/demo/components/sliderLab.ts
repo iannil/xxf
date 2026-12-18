@@ -1,19 +1,19 @@
 import type { RiskSDK, SliderReport } from '../../sdk';
+import { DICT, type Copy } from '../i18n';
 
-function drawTrail(canvas: HTMLCanvasElement, report: SliderReport | null): void {
+function drawTrail(canvas: HTMLCanvasElement, report: SliderReport | null, hint: string): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const { width: w, height: h } = canvas;
   ctx.clearRect(0, 0, w, h);
   if (!report || report.points.length < 2) {
-    ctx.fillStyle = '#64748b'; ctx.font = '12px monospace';
-    ctx.fillText('拖动滑块或点击“模拟脚本直线拖动”以绘制轨迹', 12, h / 2);
-    return;
+    ctx.fillStyle = '#8f8e88'; ctx.font = '12px ui-monospace, monospace'; ctx.fillText(hint, 14, h / 2 + 4); return;
   }
+  ctx.strokeStyle = '#e5e4df'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
   const pts = report.points, t0 = pts[0].t, dur = Math.max(1, pts[pts.length - 1].t - t0), maxX = Math.max(1, report.targetDistance + 30);
   for (const [color, lw, yFn] of [
-    ['#38bdf8', 2, (p: (typeof pts)[number]) => h - 14 - Math.min(1, Math.max(0, (p.x - pts[0].x) / maxX)) * (h - 28)],
-    ['#f59e0b', 1.4, (p: (typeof pts)[number]) => h / 2 + Math.max(-25, Math.min(25, p.y - pts[0].y)) * 1.4]
+    ['#18181b', 1.8, (p: (typeof pts)[number]) => h - 14 - Math.min(1, Math.max(0, (p.x - pts[0].x) / maxX)) * (h - 28)],
+    ['#8a5a00', 1.3, (p: (typeof pts)[number]) => h / 2 + Math.max(-25, Math.min(25, p.y - pts[0].y)) * 1.4]
   ] as const) {
     ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.beginPath();
     pts.forEach((p, i) => { const px = ((p.t - t0) / dur) * (w - 20) + 10, py = yFn(p); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
@@ -21,14 +21,16 @@ function drawTrail(canvas: HTMLCanvasElement, report: SliderReport | null): void
   }
 }
 
-export function mountSliderLab(container: HTMLElement, getSdk: () => RiskSDK, onReport: (r: SliderReport) => void): { destroy: () => void } {
+export function mountSliderLab(
+  container: HTMLElement, getSdk: () => RiskSDK, onReport: (r: SliderReport) => void, getCopy: () => Copy = () => DICT.zh
+): { destroy: () => void; setLang: () => void } {
   let targetDist = 210, dragging = false, startX = 0, resetTimer: ReturnType<typeof setTimeout> | null = null;
-  let session: ReturnType<RiskSDK['createSliderSession']> | null = null;
+  let session: ReturnType<RiskSDK['createSliderSession']> | null = null, lastRep: SliderReport | null = null;
 
-  container.innerHTML = `<div class="panel-title"><span>滑块验证码轨迹采集实验室</span><div class="btn-row"><button id="btn-sim-bot">模拟脚本直线拖动</button><button id="btn-reset-slider">重置目标</button></div></div>
-    <div style="font-size:0.84rem;color:var(--muted);">将滑块拖入黄色虚线框内，实时采集 (x, y, t) 序列并注入下一份 <code>XXF token</code> 与 <code>xxf-bh</code>。</div>
-    <div class="slider-track" id="slider-track"><div class="slider-fill" id="slider-fill"></div><div class="slider-target" id="slider-target"></div><div class="slider-thumb" id="slider-thumb">➜</div></div>
-    <canvas class="trail-canvas" id="trail-canvas" width="520" height="110"></canvas><div class="summary-strip" id="slider-metrics" style="margin-top:10px;"></div>`;
+  container.innerHTML = `<div class="panel-title"><span id="slider-title"></span><div class="btn-row"><button id="btn-sim-bot"></button><button id="btn-reset-slider"></button></div></div>
+    <p class="panel-sub" id="slider-sub"></p>
+    <div class="slider-track" id="slider-track"><div class="slider-fill" id="slider-fill"></div><div class="slider-target" id="slider-target"></div><div class="slider-thumb" id="slider-thumb">&rarr;</div></div>
+    <canvas class="trail-canvas" id="trail-canvas" width="520" height="112"></canvas><div class="summary-strip" id="slider-metrics" style="margin-top:12px;"></div>`;
 
   const q = <T extends HTMLElement>(s: string) => container.querySelector<T>(s)!;
   const track = q<HTMLDivElement>('#slider-track'), fill = q<HTMLDivElement>('#slider-fill');
@@ -48,15 +50,24 @@ export function mountSliderLab(container: HTMLElement, getSdk: () => RiskSDK, on
   };
 
   const renderReport = (r: SliderReport | null) => {
-    drawTrail(canvas, r);
+    lastRep = r;
+    const t = getCopy();
+    drawTrail(canvas, r, t.canvasHint);
     if (!r) { metricsEl.innerHTML = ''; return; }
     const cls = r.humanScore >= 70 ? 'ok' : r.humanScore >= 45 ? 'warn' : 'danger';
     metricsEl.innerHTML = [
-      ['Human Score', `<span class="badge ${cls}">${r.humanScore} / 100</span>`],
-      ['Duration / dt CV', `${r.durationMs}ms · ${r.pointCount}pts · dtCv=${r.dtCv}`],
-      ['Y-Jitter / Zero MoveXY', `std=${r.yDeviationStd}px · zm=${Math.round(r.zeroMovementRatio * 100)}%`],
-      ['Anomalies / Align', `${r.completed ? 'ALIGNED ✓' : 'MISSED'} · ${r.anomalies.join(', ') || 'none'}`]
+      [t.mHuman, `<span class="badge ${cls}">${r.humanScore} / 100</span>`],
+      [t.mDur, `${r.durationMs}ms · ${r.pointCount}pts · dtCv=${r.dtCv}`],
+      [t.mJitter, `std=${r.yDeviationStd}px · zm=${Math.round(r.zeroMovementRatio * 100)}%`],
+      [t.mAnom, `${r.completed ? t.aligned : t.missed} · ${r.anomalies.join(', ') || t.none}`]
     ].map(([k, v]) => `<div class="metric-box"><div class="metric-label">${k}</div><div class="metric-value">${v}</div></div>`).join('');
+  };
+
+  const setLang = () => {
+    const t = getCopy();
+    q('#slider-title').textContent = t.sliderTitle; q('#slider-sub').textContent = t.sliderSub;
+    q('#btn-sim-bot').textContent = t.btnSimBot; q('#btn-reset-slider').textContent = t.btnReset;
+    renderReport(lastRep);
   };
 
   thumb.addEventListener('pointerdown', (ev) => {
@@ -88,6 +99,7 @@ export function mountSliderLab(container: HTMLElement, getSdk: () => RiskSDK, on
     renderReport(report); onReport(report); scheduleReturn();
   });
   window.addEventListener('resize', clampToTrack);
-  requestAnimationFrame(() => { positionTarget(); drawTrail(canvas, null); });
-  return { destroy: () => { clearTimer(); window.removeEventListener('resize', clampToTrack); } };
+  setLang();
+  requestAnimationFrame(() => { positionTarget(); drawTrail(canvas, lastRep, getCopy().canvasHint); });
+  return { destroy: () => { clearTimer(); window.removeEventListener('resize', clampToTrack); }, setLang };
 }

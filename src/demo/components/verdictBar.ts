@@ -1,44 +1,34 @@
 import type { RiskSnapshot } from '../../sdk';
 import type { AutomationFingerprint } from '../../sdk/collectors/automation';
+import { DICT, type Copy } from '../i18n';
 
 const el = (tag: string, cls: string, text?: string) => {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text !== undefined) node.textContent = text;
-  return node;
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
 };
+const STYLES = { BOT_OR_AI: ['danger', 'is-bot'], SUSPICIOUS: ['warn', 'is-suspicious'], HUMAN: ['ok', 'is-human'] } as const;
 
-const LABELS = {
-  BOT_OR_AI: ['BOT / AI AGENT DETECTED', 'danger', 'is-bot'],
-  SUSPICIOUS: ['SUSPICIOUS BEHAVIOR', 'warn', 'is-suspicious'],
-  HUMAN: ['LIKELY HUMAN', 'ok', 'is-human']
-} as const;
-
-export function renderVerdictBar(container: HTMLElement, snapshot: RiskSnapshot): void {
+export function renderVerdictBar(container: HTMLElement, snapshot: RiskSnapshot, t: Copy = DICT.zh): void {
   const { verdict, behavior } = snapshot;
   const cdp = Boolean((snapshot.collectors.automation.value as AutomationFingerprint | null)?.flags.cdpRuntimeDetected);
-  const [labelText, badgeCls, barCls] = LABELS[verdict.label];
+  const [badgeCls, barCls] = STYLES[verdict.label];
 
   container.className = `panel verdict-bar ${barCls}`;
-  const left = el('div', 'verdict-main');
-  const head = el('div', 'verdict-head');
-  head.append(el('strong', '', '实时人机风控判定（AI / CDP / 行为综合引擎）'), el('span', `badge ${badgeCls}`, `${labelText} · botScore ${verdict.botScore}/100`));
+  const left = el('div', 'verdict-main'), head = el('div', 'verdict-head');
+  head.append(el('strong', '', t.verdictTitle), el('span', `badge ${badgeCls}`, `${t.verdictLabels[verdict.label]} · ${verdict.botScore}/100`));
 
   const reasons = el('div', 'verdict-reasons');
-  if (!verdict.reasons.length) {
-    reasons.append(el('span', 'verdict-clean', '未检测到 CDP 侧信道、光标瞬移、几何中心点击或合成轨迹特征（当前表现为真实人类交互）'));
-  } else {
-    const cls = `badge ${verdict.botScore >= 50 ? 'danger' : 'warn'}`;
-    for (const r of verdict.reasons) reasons.append(el('span', cls, r));
-  }
+  if (!verdict.reasons.length) reasons.append(el('span', 'verdict-clean', t.verdictClean));
+  else for (const r of verdict.reasons) reasons.append(el('span', `badge ${verdict.botScore >= 50 ? 'danger' : 'warn'}`, r));
   left.append(head, reasons);
 
   const right = el('div', 'verdict-stats');
-  const stats = [
-    ['CDP', cdp ? 'DETECTED' : 'clean'], ['Teleports', behavior.teleportCount],
-    ['No-Approach', behavior.clickWithoutApproachCount], ['Center Clicks', `${behavior.centerClickCount}/${behavior.clicks}`],
-    ['Zero MoveXY', `${Math.round(behavior.zeroMovementRatio * 100)}%`]
-  ];
-  for (const [k, v] of stats) right.append(el('span', 'badge neutral', `${k}: ${v}`));
+  for (const [k, v] of [
+    [t.statCdp, cdp ? t.statDetected : t.statClean], [t.statTp, behavior.teleportCount],
+    [t.statNoApp, behavior.clickWithoutApproachCount], [t.statCenter, `${behavior.centerClickCount}/${behavior.clicks}`],
+    [t.statZeroMv, `${Math.round(behavior.zeroMovementRatio * 100)}%`]
+  ]) right.append(el('span', 'badge neutral', `${k}: ${v}`));
   container.replaceChildren(left, right);
 }
