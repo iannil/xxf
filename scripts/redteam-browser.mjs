@@ -63,9 +63,172 @@ export function mulberry32(seed) {
   };
 }
 
-// ---------- 5. entrypoint (filled in Task 2) ----------
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DIST = path.join(ROOT, 'dist');
+
+// ---------- 2. harness page ----------
+
+export const RT_GEOMETRY = {
+  btn:    { x: 80, y: 120, w: 160, h: 48 },
+  track:  { x: 80, y: 240, w: 320, h: 8 },
+  thumb:  { w: 28, h: 28 },
+  name:   { x: 80, y: 320, w: 240, h: 32 },
+  mail:   { x: 80, y: 368, w: 240, h: 32 },
+  scroll: { x: 80, y: 440, w: 300, h: 120 }
+};
+
+export function centers() {
+  const { btn, track, thumb, mail } = RT_GEOMETRY;
+  return {
+    btn:   { x: btn.x + btn.w / 2, y: btn.y + btn.h / 2 },
+    thumb: { x: track.x + thumb.w / 2, y: track.y + track.h / 2 },
+    mail:  { x: mail.x + mail.w / 2, y: mail.y + mail.h / 2 }
+  };
+}
+
+const REDTEAM_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>XXF Red-Team Harness</title>
+  <style>
+    body { margin: 0; font-family: monospace; background: #f5f5f4; position: relative; height: 800px; }
+    #rt-btn    { position: absolute; left: 80px; top: 120px; width: 160px; height: 48px; }
+    #rt-slider-track { position: absolute; left: 80px; top: 240px; width: 320px; height: 8px; background: #d6d3d1; }
+    #rt-slider-thumb { position: absolute; left: 80px; top: 230px; width: 28px; height: 28px; background: #44403c; }
+    #rt-form-name, #rt-form-mail { position: absolute; left: 80px; width: 240px; height: 32px; font-size: 14px; }
+    #rt-form-name { top: 320px; } #rt-form-mail { top: 368px; }
+    #rt-scroll { position: absolute; left: 80px; top: 440px; width: 300px; height: 120px; overflow: scroll; background: #fff; }
+    #rt-scroll-inner { height: 600px; }
+  </style>
+  <script>window.__XXF_OPTIONS__ = { exposeSnapshotOnFacade: true };</script>
+  <script src="/obfuscated/xxf.min.js"></script>
+  <script>
+    window.__RT_API__ = {
+      getSnapshot: () => window.__xxfModule.getSnapshot(),
+      headers: (scene, ctx) => window.__xxfModule.getCompactHeaders(scene, ctx),
+      waitSettled: (maxMs = 10000) => new Promise((resolve) => {
+        const t0 = performance.now();
+        const tick = () => {
+          const vals = Object.values(window.__xxfModule.getSnapshot().collectors ?? {});
+          if ((vals.length >= 11 && vals.every((c) => c.status !== 'pending')) || performance.now() - t0 > maxMs) return resolve(true);
+          setTimeout(tick, 40);
+        };
+        tick();
+      })
+    };
+  </script>
+</head>
+<body>
+  <button id="rt-btn" type="button">Pay now</button>
+  <div id="rt-slider-track"></div><div id="rt-slider-thumb"></div>
+  <input id="rt-form-name" type="text" autocomplete="off" />
+  <input id="rt-form-mail" type="text" autocomplete="off" />
+  <div id="rt-scroll"><div id="rt-scroll-inner"></div></div>
+</body>
+</html>`;
+
+// ---------- 3. server + browser bootstrap ----------
+
+export function startServer(port = 0) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = (req.url || '/').split('?')[0];
+      if (urlPath === '/' || urlPath === '/index.html') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(REDTEAM_HTML);
+        return;
+      }
+      if (urlPath === '/obfuscated/xxf.min.js') {
+        const target = path.join(DIST, 'obfuscated', 'xxf.min.js');
+        if (!fs.existsSync(target)) { res.writeHead(404); res.end('Build dist first'); return; }
+        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(fs.readFileSync(target));
+        return;
+      }
+      res.writeHead(404); res.end('Not found');
+    });
+    server.on('error', reject);
+    server.listen(port, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, url: `http://127.0.0.1:${addr.port}/` });
+    });
+  });
+}
+
+export async function launchChromium() {
+  let playwright;
+  try { playwright = await import('playwright'); }
+  catch {
+    console.error('[xxf-redteam] Playwright is not installed. Run: npm install --no-save --no-package-lock playwright && npx playwright install chromium');
+    process.exit(1);
+  }
+  return playwright.chromium.launch();
+}
+
+export async function waitBehaviorStable(page, capMs = 3000) {
+  const t0 = Date.now();
+  let prev = null;
+  while (Date.now() - t0 < capMs) {
+    const b = await page.evaluate(() => JSON.stringify(window.__RT_API__.getSnapshot().behavior));
+    if (prev !== null && b === prev) return JSON.parse(b);
+    prev = b;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  return JSON.parse(prev ?? '{}');
+}
+
+// ---------- 4. scenario registry (filled in Tasks 4–7) ----------
+
+export const SCENARIOS = [];
+
+// ---------- 5. entrypoint ----------
+
+// Carried from the Task 1 review: verdictMeets is fail-open on the threshold
+// side (an unknown/typo'd atLeast label ranks -1 and passes everything), so
+// validate every scenario's verdict labels against the ladder before any run.
+export function validateScenarioVerdicts(scenarios) {
+  for (const s of scenarios) {
+    const ev = s.spec?.expectedVerdict ?? {};
+    for (const key of ['atLeast', 'never']) {
+      if (ev[key] !== undefined && !VERDICT_LADDER.includes(ev[key])) {
+        throw new Error(`[xxf-redteam] scenario ${s.id}: expectedVerdict.${key} label ${JSON.stringify(ev[key])} is not a member of VERDICT_LADDER (${VERDICT_LADDER.join(' < ')})`);
+      }
+    }
+  }
+}
+
+export async function main() {
+  const args = process.argv.slice(2);
+  const calibrate = args.includes('--calibrate');
+  if (!fs.existsSync(path.join(DIST, 'obfuscated', 'xxf.min.js'))) {
+    console.error('[xxf-redteam] dist/obfuscated/xxf.min.js missing — run `npm run build:all -- --clean` first.');
+    process.exit(1);
+  }
+  validateScenarioVerdicts(SCENARIOS);
+  const browser = await launchChromium();
+  const { server, url } = await startServer();
+  try {
+    if (SCENARIOS.length === 0) {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      await page.evaluate(() => window.__RT_API__.waitSettled());
+      const snap = await page.evaluate(() => window.__RT_API__.getSnapshot());
+      console.log('[xxf-redteam] smoke: label=%s botScore=%s codes=%j', snap.verdict.label, snap.verdict.botScore, snap.verdict.codes);
+      await context.close();
+    }
+    // scenario iteration + assertions land in Task 8
+  } finally {
+    await browser.close();
+    server.close();
+  }
+}
 
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (isMain) {
-  console.log('[xxf-redteam] skeleton — runner lands in Task 2');
-}
+if (isMain) await main();
