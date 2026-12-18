@@ -1,0 +1,27 @@
+{
+  "name": "xxf-risk-sdk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone browser fingerprinting and anti-bot risk-control SDK replicating fireyejs realtime Web Audio fingerprinting",
+  "scripts": {
+    "dev": "vite",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "build:sdk": "vite build --config vite.sdk.config.ts",
+    "build:demo": "vite build",
+    "build": "npm run build:sdk && npm run build:demo",
+    "build:obfuscated": "node scripts/build-obfuscated.mjs",
+    "verify:obfuscated": "node scripts/verify-obfuscated.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "javascript-obfuscator": "^4.1.1",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vite-plugin-dts": "^4.4.0",
+    "vitest": "^3.0.2"
+  }
+}
