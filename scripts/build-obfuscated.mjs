@@ -14,6 +14,11 @@ execSync('npx vite build --config vite.obfuscated.config.ts', {
 });
 
 const rawCode = readFileSync(rawPath, 'utf8');
+for (const signature of ['Unsupported token prefix', 'decodeToken']) {
+  if (rawCode.includes(signature)) {
+    throw new Error(`Raw bundle unexpectedly contains decoder signature: ${signature}`);
+  }
+}
 console.log(`[xxf] Obfuscating bundle (${rawCode.length} bytes)...`);
 
 const obfuscated = JavaScriptObfuscator.obfuscate(rawCode, {

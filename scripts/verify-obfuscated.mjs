@@ -18,38 +18,60 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   runScripts: 'dangerously'
 });
 
-dom.window.eval(code);
+let fyMod;
+try {
+  dom.window.eval(code);
 
-const fyMod = dom.window.__fyModule;
-if (!fyMod || typeof fyMod.getFyToken !== 'function' || typeof dom.window.getUidToken !== 'function') {
-  throw new Error('Obfuscated bundle did not mount window.__fyModule / getFyToken / getUidToken');
+  fyMod = dom.window.__fyModule;
+  if (
+    !fyMod ||
+    typeof fyMod.getFyToken !== 'function' ||
+    typeof dom.window.getFyToken !== 'function' ||
+    typeof dom.window.getUidToken !== 'function'
+  ) {
+    throw new Error('Obfuscated bundle did not mount window.__fyModule / getFyToken / getUidToken');
+  }
+
+  if (
+    dom.window.decodeToken !== undefined ||
+    dom.window.__XXF_BUNDLE__?.decodeToken !== undefined ||
+    fyMod.decodeToken !== undefined
+  ) {
+    throw new Error('Obfuscated bundle unexpectedly exposed decodeToken!');
+  }
+
+  const fyToken = fyMod.getFyToken('obf_verify');
+  const globalFyToken = dom.window.getFyToken('obf_verify');
+  const uidToken = dom.window.getUidToken();
+  const params = fyMod.getRiskParams('obf_verify');
+
+  const { decodeToken } = await import(pathToFileURL(sdkEsPath).href);
+  const decodedFy = decodeToken(fyToken);
+  const decodedGlobalFy = decodeToken(globalFyToken);
+  const decodedUid = decodeToken(uidToken);
+  const decodedPp = decodeToken(params['bx-pp']);
+
+  if (!decodedFy.valid || decodedFy.payload?.sc !== 'obf_verify') {
+    throw new Error(`Invalid FY token from obfuscated bundle: ${JSON.stringify(decodedFy)}`);
+  }
+  if (!decodedGlobalFy.valid || decodedGlobalFy.payload?.sc !== 'obf_verify') {
+    throw new Error(`Invalid global FY token from obfuscated bundle: ${JSON.stringify(decodedGlobalFy)}`);
+  }
+  if (!decodedUid.valid || typeof decodedUid.payload?.uid !== 'string') {
+    throw new Error(`Invalid UID token from obfuscated bundle: ${JSON.stringify(decodedUid)}`);
+  }
+  if (!decodedPp.valid) {
+    throw new Error(`Invalid PP token from obfuscated bundle: ${JSON.stringify(decodedPp)}`);
+  }
+
+  console.log('[xxf] Obfuscated bundle verification PASSED:', {
+    bundleBytes: code.length,
+    fyPrefix: fyToken.slice(0, 12),
+    globalFyPrefix: globalFyToken.slice(0, 12),
+    uidPrefix: uidToken.slice(0, 12),
+    scene: decodedFy.payload.sc
+  });
+} finally {
+  await fyMod?.destroy();
+  dom.window.close();
 }
-
-const fyToken = fyMod.getFyToken('obf_verify');
-const uidToken = dom.window.getUidToken();
-const params = fyMod.getRiskParams('obf_verify');
-
-const { decodeToken } = await import(pathToFileURL(sdkEsPath).href);
-const decodedFy = decodeToken(fyToken);
-const decodedUid = decodeToken(uidToken);
-const decodedPp = decodeToken(params['bx-pp']);
-
-if (!decodedFy.valid || decodedFy.payload?.sc !== 'obf_verify') {
-  throw new Error(`Invalid FY token from obfuscated bundle: ${JSON.stringify(decodedFy)}`);
-}
-if (!decodedUid.valid || typeof decodedUid.payload?.uid !== 'string') {
-  throw new Error(`Invalid UID token from obfuscated bundle: ${JSON.stringify(decodedUid)}`);
-}
-if (!decodedPp.valid) {
-  throw new Error(`Invalid PP token from obfuscated bundle: ${JSON.stringify(decodedPp)}`);
-}
-
-await fyMod.destroy();
-dom.window.close();
-
-console.log('[xxf] Obfuscated bundle verification PASSED:', {
-  bundleBytes: code.length,
-  fyPrefix: fyToken.slice(0, 12),
-  uidPrefix: uidToken.slice(0, 12),
-  scene: decodedFy.payload.sc
-});
