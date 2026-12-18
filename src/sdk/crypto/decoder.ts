@@ -11,9 +11,9 @@ import {
 import { crc32 } from './hash';
 
 const PREFIX_LIST: Array<[TokenKind, string]> = [
-  ['FY', KIND_TO_PREFIX.FY],
+  ['XXF', KIND_TO_PREFIX.XXF],
   ['UID', KIND_TO_PREFIX.UID],
-  ['PP', KIND_TO_PREFIX.PP]
+  ['BH', KIND_TO_PREFIX.BH]
 ];
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -31,7 +31,7 @@ export function decodeToken<T = Record<string, unknown>>(
   const trimmed = token.trim();
   const matched = PREFIX_LIST.find(([, prefix]) => trimmed.startsWith(prefix));
   if (!matched) {
-    return { valid: false, error: 'Unsupported token prefix (expected FY1!, UID1., or PP1!)' };
+    return { valid: false, error: 'Unsupported token prefix (expected XXF1!, UID1., or BH1!)' };
   }
 
   const [kind, prefix] = matched;

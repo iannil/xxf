@@ -2,18 +2,18 @@ import type { TokenKind } from '../types';
 import { crc32, fnv1a32 } from './hash';
 
 export const TOKEN_VERSION = 1;
-export const DEFAULT_SECRET_KEY = 'xxf::awsc-fireye-clone::v1::k9x3';
+export const DEFAULT_SECRET_KEY = 'xxf::xiaoxuanfeng-risk-sdk::v1::k9x3';
 
 export const KIND_TO_BYTE: Record<TokenKind, number> = {
-  FY: 1,
+  XXF: 1,
   UID: 2,
-  PP: 3
+  BH: 3
 };
 
 export const KIND_TO_PREFIX: Record<TokenKind, string> = {
-  FY: 'FY1!',
+  XXF: 'XXF1!',
   UID: 'UID1.',
-  PP: 'PP1!'
+  BH: 'BH1!'
 };
 
 export function utf8Encode(text: string): Uint8Array {

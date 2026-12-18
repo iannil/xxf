@@ -187,7 +187,7 @@ afterEach(() => {
   delete window.AudioContext;
 });
 
-describe('collectors/audio (realtime fireyejs chain)', () => {
+describe('collectors/audio (realtime Web Audio chain)', () => {
   it('wires exact Oscillator(sawtooth)->Analyser->ScriptProcessor->Gain(0)->destination chain and keeps stream alive by default', async () => {
     const graph = installMockAudioContext('running');
     const updates: string[] = [];
@@ -197,7 +197,7 @@ describe('collectors/audio (realtime fireyejs chain)', () => {
 
     const startPromise = controller.start();
 
-    // Verify exact fireyejs node topology
+    // Verify exact realtime audio node topology
     expect(graph.oscType).toBe('sawtooth');
     expect(graph.oscFreq).toBe(10000);
     expect(graph.oscStarted).toBe(true);
@@ -225,7 +225,7 @@ describe('collectors/audio (realtime fireyejs chain)', () => {
     expect(result.value?.waveformPreview).toHaveLength(128);
     expect(result.value?.streamKeptAlive).toBe(true);
 
-    // Crucial fireyejs fidelity: AudioContext is NOT closed automatically
+    // Realtime stream retention: AudioContext is NOT closed automatically by default
     expect(graph.closedCount).toBe(0);
     expect(graph.oscStopped).toBe(false);
     expect(graph.state).toBe('running');

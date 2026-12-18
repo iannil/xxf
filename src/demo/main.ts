@@ -11,10 +11,10 @@ app.innerHTML = `
   <div class="lab-shell">
     <header class="lab-header">
       <div>
-        <h1>XXF · Browser Fingerprinting &amp; Risk Control SDK Lab</h1>
-        <p>独立复刻 AWSC / fireyejs 风格前端风控采集体系（含实时 AudioContext 静音占流链路、11 项设备指纹、滑块轨迹与风控 Token 封包）</p>
+        <h1>小旋风 XXF · 浏览器指纹与人机风控 SDK 实验室</h1>
+        <p>零依赖独立前端风控采集体系（实时 AudioContext 音频指纹与占流监控、11 项设备探针、滑块运动学轨迹、AI/CDP 行为检测与加密风控 Token）</p>
       </div>
-      <span class="badge neutral">Zero Runtime Deps · window.__fyModule</span>
+      <span class="badge neutral">Zero Runtime Deps · window.__xxfModule</span>
     </header>
     <section id="verdict-bar-slot"></section>
     <section id="audio-bar-slot"></section>

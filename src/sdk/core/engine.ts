@@ -25,7 +25,7 @@ import {
   type BehaviorSummary,
   type CollectorId,
   type CollectorResult,
-  type FireyeModuleFacade,
+  type XxfModuleFacade,
   type RiskHeaders,
   type RiskSDK,
   type RiskSDKOptions,
@@ -37,7 +37,7 @@ import {
 import { runCollector } from './collector';
 import { installGlobalFacade, uninstallGlobalFacade } from './facade';
 
-const UMID_STORAGE_KEY = '__xxf_umid_v1';
+const UID_STORAGE_KEY = '__xxf_uid_v1';
 
 function createInitialCollectors(): Record<CollectorId, CollectorResult> {
   const map = {} as Record<CollectorId, CollectorResult>;
@@ -56,7 +56,7 @@ function createInitialCollectors(): Record<CollectorId, CollectorResult> {
 function readPersistedUid(): string | null {
   try {
     if (typeof localStorage !== 'undefined') {
-      return localStorage.getItem(UMID_STORAGE_KEY);
+      return localStorage.getItem(UID_STORAGE_KEY);
     }
   } catch {
     // Ignore restricted storage
@@ -66,8 +66,8 @@ function readPersistedUid(): string | null {
 
 function writePersistedUid(uid: string): void {
   try {
-    if (typeof localStorage !== 'undefined' && !localStorage.getItem(UMID_STORAGE_KEY)) {
-      localStorage.setItem(UMID_STORAGE_KEY, uid);
+    if (typeof localStorage !== 'undefined' && !localStorage.getItem(UID_STORAGE_KEY)) {
+      localStorage.setItem(UID_STORAGE_KEY, uid);
     }
   } catch {
     // Ignore restricted storage
@@ -96,7 +96,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
   const listeners = new Set<(snapshot: RiskSnapshot) => void>();
 
   let audioController: AudioCollectorController | null = null;
-  let mountedFacade: FireyeModuleFacade | null = null;
+  let mountedFacade: XxfModuleFacade | null = null;
   let initialized = false;
   let epoch = 0;
   let lastSlider: SliderReport | null = null;
@@ -255,7 +255,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     notify();
   };
 
-  const getFyToken = (scene = 'default'): string => {
+  const getXxfToken = (scene = 'default'): string => {
     const snap = buildSnapshot();
     const fp: Record<string, string> = {};
     const st: Record<string, string> = {};
@@ -304,7 +304,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
         : null
     };
 
-    return encodeToken('FY', payload, secretKey);
+    return encodeToken('XXF', payload, secretKey);
   };
 
   const getUidToken = (): string => {
@@ -324,7 +324,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     return encodeToken('UID', payload, secretKey);
   };
 
-  const getPpToken = (scene = 'default'): string => {
+  const getBhToken = (scene = 'default'): string => {
     const snap = buildSnapshot();
     const payload = {
       v: 1,
@@ -353,16 +353,16 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
           }
         : null
     };
-    return encodeToken('PP', payload, secretKey);
+    return encodeToken('BH', payload, secretKey);
   };
 
   const getRiskHeaders = (scene = 'default'): RiskHeaders => {
-    const fy = getFyToken(scene);
+    const token = getXxfToken(scene);
     return {
-      'bx-ua': fy,
-      'bx-pp': getPpToken(scene),
-      'bx-umidtoken': getUidToken(),
-      'fy-token': fy
+      'xxf-ua': token,
+      'xxf-bh': getBhToken(scene),
+      'xxf-uid': getUidToken(),
+      'xxf-token': token
     };
   };
 
@@ -433,7 +433,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       };
     },
 
-    getFyToken,
+    getXxfToken,
     getUidToken,
     getRiskHeaders,
 

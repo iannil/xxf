@@ -21,13 +21,13 @@ export function mountTokenPanel(container: HTMLElement, getSdk: () => RiskSDK): 
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
         <strong style="font-size:0.88rem;">Token 反解器（CRC32 校验 + 解密明文）</strong>
         <div class="btn-row">
-          <button id="btn-dec-fy">反解 bx-ua / FY</button>
-          <button id="btn-dec-pp">反解 bx-pp</button>
-          <button id="btn-dec-uid">反解 bx-umidtoken</button>
+          <button id="btn-dec-xxf">反解 xxf-ua / XXF</button>
+          <button id="btn-dec-bh">反解 xxf-bh</button>
+          <button id="btn-dec-uid">反解 xxf-uid</button>
           <button id="btn-dec-custom" class="primary">反解输入</button>
         </div>
       </div>
-      <textarea class="token-input" id="token-input" placeholder="粘贴任意 FY1! / PP1! / UID1. token..."></textarea>
+      <textarea class="token-input" id="token-input" placeholder="粘贴任意 XXF1! / BH1! / UID1. token..."></textarea>
       <div id="decode-status" style="margin-top:8px;"></div>
       <pre class="json-out" id="decode-output"></pre>
     </div>
@@ -59,9 +59,9 @@ export function mountTokenPanel(container: HTMLElement, getSdk: () => RiskSDK): 
     const sdk = getSdk();
     latestHeaders = sdk.getRiskHeaders(sceneSelect.value);
     const rows: Array<[string, string]> = [
-      ['bx-ua / FY', latestHeaders['bx-ua']],
-      ['bx-pp', latestHeaders['bx-pp']],
-      ['bx-umidtoken', latestHeaders['bx-umidtoken']]
+      ['xxf-ua / XXF', latestHeaders['xxf-ua']],
+      ['xxf-bh', latestHeaders['xxf-bh']],
+      ['xxf-uid', latestHeaders['xxf-uid']]
     ];
     outputsEl.innerHTML = rows
       .map(
@@ -100,18 +100,18 @@ export function mountTokenPanel(container: HTMLElement, getSdk: () => RiskSDK): 
       });
     });
 
-    runDecode(latestHeaders['bx-ua']);
+    runDecode(latestHeaders['xxf-ua']);
   };
 
   container.querySelector('#btn-gen-tokens')?.addEventListener('click', refresh);
-  container.querySelector('#btn-dec-fy')?.addEventListener('click', () => {
-    if (latestHeaders) runDecode(latestHeaders['bx-ua']);
+  container.querySelector('#btn-dec-xxf')?.addEventListener('click', () => {
+    if (latestHeaders) runDecode(latestHeaders['xxf-ua']);
   });
-  container.querySelector('#btn-dec-pp')?.addEventListener('click', () => {
-    if (latestHeaders) runDecode(latestHeaders['bx-pp']);
+  container.querySelector('#btn-dec-bh')?.addEventListener('click', () => {
+    if (latestHeaders) runDecode(latestHeaders['xxf-bh']);
   });
   container.querySelector('#btn-dec-uid')?.addEventListener('click', () => {
-    if (latestHeaders) runDecode(latestHeaders['bx-umidtoken']);
+    if (latestHeaders) runDecode(latestHeaders['xxf-uid']);
   });
   container.querySelector('#btn-dec-custom')?.addEventListener('click', () => {
     runDecode(tokenInput.value);

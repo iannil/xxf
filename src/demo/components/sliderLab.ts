@@ -62,7 +62,7 @@ export function mountSliderLab(
       </div>
     </div>
     <div style="font-size:0.84rem;color:var(--muted);">
-      将滑块拖入黄色虚线框内，实时采集 (x, y, t) 序列并注入下一份 <code>FY token</code> 与 <code>bx-pp</code>。
+      将滑块拖入黄色虚线框内，实时采集 (x, y, t) 序列并注入下一份 <code>XXF token</code> 与 <code>xxf-bh</code>。
     </div>
     <div class="slider-track" id="slider-track">
       <div class="slider-fill" id="slider-fill"></div>

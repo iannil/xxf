@@ -8,16 +8,16 @@
 
 ## 1. Goal & Scope
 
-Build a standalone, zero-runtime-dependency frontend browser fingerprinting and anti-bot risk-control SDK (`xxf`) modeled after Alibaba AWSC `fireyejs`, paired with an interactive browser demo laboratory and an optional single-file obfuscated build pipeline.
+Build a standalone, zero-runtime-dependency frontend browser fingerprinting and anti-bot risk-control SDK (`xxf`) (小旋风), paired with an interactive browser demo laboratory and an optional single-file obfuscated build pipeline.
 
 ### In Scope
 - **11 browser & device fingerprint collectors**: UA/Navigator, Screen/Display, Canvas 2D, WebGL, Font probing, Plugins/MIME types, Media codecs, WebRTC SDP/ICE capabilities, Media device enumeration, Automation/Headless detection, and **realtime Web Audio fingerprinting**.
-- **Faithful replication of `fireyejs` realtime Web Audio graph**: `OscillatorNode (sawtooth) -> AnalyserNode -> ScriptProcessorNode (onaudioprocess capture) -> GainNode (gain = 0) -> AudioContext.destination`, intentionally keeping the `AudioContext` open (unclosed) by default after capture to reproduce the active silent audio stream phenomenon, while exposing explicit `releaseAudio()` / `destroy()` controls.
+- **Faithful replication of XXF realtime Web Audio graph**: `OscillatorNode (sawtooth) -> AnalyserNode -> ScriptProcessorNode (onaudioprocess capture) -> GainNode (gain = 0) -> AudioContext.destination`, intentionally keeping the `AudioContext` open (unclosed) by default after capture to reproduce the active silent audio stream phenomenon, while exposing explicit `releaseAudio()` / `destroy()` controls.
 - **Behavior & slider captcha trajectory tracking**: Global passive interaction telemetry + dedicated slider drag trajectory recorder with kinematic/human-likeness metrics.
-- **Token generation & risk header packaging**: Synchronous `getFyToken(scene?)`, `getUidToken()`, and `getRiskHeaders(scene?)` (`bx-ua`, `bx-pp`, `bx-umidtoken`, `fy-token`) plus a `fireyejs`-compatible global facade (`window.__fyModule`, `window.getFyToken`, `window.getUidToken`).
+- **Token generation & risk header packaging**: Synchronous `getXxfToken(scene?)`, `getUidToken()`, and `getRiskHeaders(scene?)` (`xxf-ua`, `xxf-bh`, `xxf-uid`, `xxf-token`) plus a XXF global global facade (`window.__xxfModule`, `window.getXxfToken`, `window.getUidToken`).
 - **Debug token decoder**: Standalone decoder module (included in library/demo builds, excluded from obfuscated production entry) to verify CRC32 checksums and inspect plaintext token payloads.
 - **Interactive visualization demo**: Live audio-stream status monitor (with manual resume & release), 11-collector telemetry cards (with Canvas thumbnail & captured audio waveform rendering), playable slider captcha with trajectory chart, token issuer, and live token decoder.
-- **Build & optional obfuscation**: Clean ESM/IIFE library build + static demo build + `npm run build:obfuscated` producing a single obfuscated `fireye-clone.min.js`.
+- **Build & optional obfuscation**: Clean ESM/IIFE library build + static demo build + `npm run build:obfuscated` producing a single obfuscated `xxf.min.js`.
 
 ### Out of Scope
 - Backend risk-scoring server or remote telemetry collection endpoints (pure frontend SDK + local demo).
@@ -38,17 +38,17 @@ xxf/
 ├── vite.obfuscated.config.ts         # Single-file IIFE entry for obfuscation input
 ├── scripts/
 │   ├── build-obfuscated.mjs          # Invokes Vite bundle + javascript-obfuscator
-│   └── verify-obfuscated.mjs         # Loads obfuscated bundle in jsdom and asserts __fyModule works
+│   └── verify-obfuscated.mjs         # Loads obfuscated bundle in jsdom and asserts __xxfModule works
 ├── docs/superpowers/specs/           # Design specifications
 ├── src/
 │   ├── sdk/
 │   │   ├── index.ts                  # Library entry (createRiskSDK, decodeToken, facade, types)
-│   │   ├── dist-entry.ts             # Standalone script entry (auto-mounts __fyModule, no decoder)
+│   │   ├── dist-entry.ts             # Standalone script entry (auto-mounts __xxfModule, no decoder)
 │   │   ├── types.ts                  # Shared TypeScript interfaces & status enums
 │   │   ├── core/
 │   │   │   ├── collector.ts          # Collector runner with per-probe try/catch & timeout
 │   │   │   ├── engine.ts             # RiskEngine lifecycle, snapshot store, subscriptions
-│   │   │   └── facade.ts             # window.__fyModule & global helper attachment
+│   │   │   └── facade.ts             # window.__xxfModule & global helper attachment
 │   │   ├── collectors/
 │   │   │   ├── index.ts              # Collector registry
 │   │   │   ├── navigator.ts          # UA, Client Hints, hardware, languages, timezone
@@ -61,7 +61,7 @@ xxf/
 │   │   │   ├── webrtc.ts             # Temporary RTCPeerConnection SDP & ICE candidate types
 │   │   │   ├── mediaDevices.ts       # enumerateDevices() kind counts (no permission prompt)
 │   │   │   ├── automation.ts         # webdriver, headless artifacts, native-fn tamper, timing
-│   │   │   └── audio.ts              # Realtime AudioContext chain (fireyejs-faithful)
+│   │   │   └── audio.ts              # Realtime AudioContext chain (XXF-faithful)
 │   │   ├── behavior/
 │   │   │   ├── tracker.ts            # Ring-buffered passive pointer/key/scroll/focus tracker
 │   │   │   └── slider.ts             # Slider drag session, kinematic metrics, human score
@@ -84,7 +84,7 @@ xxf/
     ├── collector-runner.test.ts      # Timeout & exception isolation
     ├── audio-collector.test.ts       # Exact AudioNode graph topology, no auto-close, resume, release
     ├── collectors.test.ts            # Deterministic probe coverage & graceful degradation
-    └── engine-facade.test.ts         # RiskEngine snapshot updates, sync tokens, __fyModule facade
+    └── engine-facade.test.ts         # RiskEngine snapshot updates, sync tokens, __xxfModule facade
 ```
 
 ---
@@ -97,9 +97,9 @@ xxf/
 export interface RiskSDKOptions {
   appKey?: string;               // Default: 'xxf-demo'
   secretKey?: string;            // Stream cipher key override (default built-in key)
-  autoMountFacade?: boolean;     // Attach window.__fyModule on init() (default: true)
-  mountGlobalShortcuts?: boolean;// Attach window.getFyToken / getUidToken (default: true)
-  persistUid?: boolean;          // Cache first-seen umid in localStorage (default: true)
+  autoMountFacade?: boolean;     // Attach window.__xxfModule on init() (default: true)
+  mountGlobalShortcuts?: boolean;// Attach window.getXxfToken / getUidToken (default: true)
+  persistUid?: boolean;          // Cache first-seen uid in localStorage (default: true)
   asyncTimeoutMs?: number;       // Per-async-collector timeout in ms (default: 1500)
   audio?: {
     frequency?: number;          // Sawtooth oscillator Hz (default: 10000)
@@ -118,7 +118,7 @@ export interface RiskSDK {
   ready(timeoutMs?: number): Promise<RiskSnapshot>;
   getSnapshot(): RiskSnapshot;
   subscribe(listener: (snapshot: RiskSnapshot) => void): () => void;
-  getFyToken(scene?: string): string;
+  getXxfToken(scene?: string): string;
   getUidToken(): string;
   getRiskHeaders(scene?: string): RiskHeaders;
   createSliderSession(targetDistance: number): SliderSession;
@@ -129,29 +129,29 @@ export interface RiskSDK {
 }
 ```
 
-### 3.2 `fireyejs`-Compatible Global Facade
+### 3.2 XXF global Global Facade
 
 When `autoMountFacade` is enabled (and automatically in `dist-entry.ts`), the SDK mounts:
 
-- `window.__fyModule`:
+- `window.__xxfModule`:
   - `version: string` (e.g. `'1.0.0-xxf'`)
-  - `getFyToken(scene?: string): string`
+  - `getXxfToken(scene?: string): string`
   - `getUidToken(): string`
   - `getRiskParams(scene?: string): RiskHeaders`
   - `getSnapshot(): RiskSnapshot`
   - `releaseAudio(): Promise<void>`
   - `destroy(): Promise<void>`
-- `window.getFyToken(scene?: string): string` (when `mountGlobalShortcuts: true`)
+- `window.getXxfToken(scene?: string): string` (when `mountGlobalShortcuts: true`)
 - `window.getUidToken(): string` (when `mountGlobalShortcuts: true`)
 
 ### 3.3 `RiskHeaders`
 
 ```ts
 export interface RiskHeaders {
-  'bx-ua': string;        // Primary dynamic risk payload (same format as FY1!)
-  'bx-pp': string;        // Behavior & slider trajectory payload (PP1!)
-  'bx-umidtoken': string; // Stable device identity token (UID1.)
-  'fy-token': string;     // Unified FY token alias (FY1!)
+  'xxf-ua': string;        // Primary dynamic risk payload (same format as XXF1!)
+  'xxf-bh': string;        // Behavior & slider trajectory payload (BH1!)
+  'xxf-uid': string; // Stable device identity token (UID1.)
+  'xxf-token': string;     // Unified XXF token alias (XXF1!)
 }
 ```
 
@@ -186,7 +186,7 @@ export interface CollectorResult<T = unknown> {
 
 ### 4.2 Realtime Web Audio Collector (`src/sdk/collectors/audio.ts`)
 
-Strictly replicates the `fireyejs` realtime audio graph:
+Strictly replicates the XXF realtime audio graph:
 
 ```text
 OscillatorNode (type = 'sawtooth', frequency = 10000 Hz)
@@ -215,7 +215,7 @@ OscillatorNode (type = 'sawtooth', frequency = 10000 Hz)
    - Emits an updated snapshot (`status: 'ok'`) to `RiskEngine`.
 5. **Intentional Stream Retention (`keepStreamAlive: true` by default)**:
    - After capturing the first valid frame, sets `captured = true` so subsequent `onaudioprocess` ticks return immediately without reallocating buffers, **while leaving the oscillator running, the audio graph connected to `ctx.destination`, and `ctx.close()` uncalled**.
-   - This reproduces the exact CoreAudio / Bluetooth multipoint active-stream condition documented in `fireyejs`.
+   - This reproduces the exact CoreAudio / Bluetooth multipoint active-stream condition documented in XXF.
 6. **Explicit Cleanup (`releaseAudio()` / `destroy()`)**:
    - Removes any pending gesture listeners.
    - Nulls `processor.onaudioprocess`.
@@ -262,7 +262,7 @@ OscillatorNode (type = 'sawtooth', frequency = 10000 Hz)
   - `linearity`: straight-line displacement / total path length
   - `overshootPx`: max positive overshoot past final resting X
   - `humanScore` (0–100): transparent heuristic combining realistic duration (200–4000ms), non-zero acceleration variation, subtle Y jitter, and non-robotic start/end deceleration (explicitly penalizing zero-jitter constant-velocity linear drags and sub-80ms teleports).
-  - `compactTrail`: downsampled delta-encoded `[dx, dy, dt]` tuples (up to 32 points) embedded into `bx-pp` and `FY1!` tokens.
+  - `compactTrail`: downsampled delta-encoded `[dx, dy, dt]` tuples (up to 32 points) embedded into `xxf-bh` and `XXF1!` tokens.
 
 ---
 
@@ -289,14 +289,14 @@ Binary packet before Base64URL encoding:
 ```
 
 - **Prefixes by Kind**:
-  - Kind `1` (`FY` / `bx-ua`): `FY1!<base64url>` — 4-byte random salt (`crypto.getRandomValues` with `Math.random` fallback).
-  - Kind `2` (`UID` / `bx-umidtoken`): `UID1.<base64url>` — 4-byte deterministic salt derived from `fnv1a32(plaintext)` so repeated calls for the same device fingerprint produce an identical UID token.
-  - Kind `3` (`PP` / `bx-pp`): `PP1!<base64url>` — 4-byte random salt encoding behavior stats + last slider trajectory report.
+  - Kind `1` (`XXF` / `xxf-ua`): `XXF1!<base64url>` — 4-byte random salt (`crypto.getRandomValues` with `Math.random` fallback).
+  - Kind `2` (`UID` / `xxf-uid`): `UID1.<base64url>` — 4-byte deterministic salt derived from `fnv1a32(plaintext)` so repeated calls for the same device fingerprint produce an identical UID token.
+  - Kind `3` (`BH` / `xxf-bh`): `BH1!<base64url>` — 4-byte random salt encoding behavior stats + last slider trajectory report.
 
 ### 6.3 Token Payloads
 - **UID Payload**: `{ v: 1, uid: <hash128 of stable collectors>, persistedUid?: string, fpCount: number }`
   - Stable collectors for UID: `navigator` (static fields), `screen`, `canvas`, `webgl`, `fonts`, `mediaCodecs`, `audio`.
-- **FY Payload**:
+- **XXF Payload**:
   ```json
   {
     "v": 1,
@@ -313,7 +313,7 @@ Binary packet before Base64URL encoding:
     "sl": { "ok": true, "ms": 680, "hs": 88, "yd": 2.1, "ln": 0.97 }
   }
   ```
-- **PP Payload**: `{ v: 1, ts, sc, bh: <full behavior summary>, sl: <slider metrics + compactTrail> }`.
+- **BH Payload**: `{ v: 1, ts, sc, bh: <full behavior summary>, sl: <slider metrics + compactTrail> }`.
 
 ### 6.4 Decoder (`src/sdk/crypto/decoder.ts`)
 - `decodeToken(token: string, secretKey?: string): DecodedToken`
@@ -329,8 +329,8 @@ Binary packet before Base64URL encoding:
 | `npm run dev` | Local Vite dev server | Interactive demo development & live browser testing |
 | `npm test` | Vitest test runner | Unit & integration test suite |
 | `npm run build` | `dist/sdk/*` & `dist/demo/*` | Runs `build:sdk` (ESM + IIFE + `.d.ts`) and `build:demo` (static demo site) |
-| `npm run build:obfuscated` | `dist/obfuscated/fireye-clone.min.js` | Single-file IIFE from `dist-entry.ts`, post-processed with `javascript-obfuscator` (string array RC4 encoding, control flow flattening, identifier mangling, self-defending off for broad compatibility) |
-| `npm run verify:obfuscated` | Exit code 0 / diagnostics | Evaluates `dist/obfuscated/fireye-clone.min.js` in jsdom and verifies `__fyModule` + decodable tokens |
+| `npm run build:obfuscated` | `dist/obfuscated/xxf.min.js` | Single-file IIFE from `dist-entry.ts`, post-processed with `javascript-obfuscator` (string array RC4 encoding, control flow flattening, identifier mangling, self-defending off for broad compatibility) |
+| `npm run verify:obfuscated` | Exit code 0 / diagnostics | Evaluates `dist/obfuscated/xxf.min.js` in jsdom and verifies `__xxfModule` + decodable tokens |
 
 ---
 
@@ -351,21 +351,21 @@ A single-page **Risk SDK Instrumentation Lab** with zero UI framework dependenci
    - Real-time mini canvas plotting drag velocity and Y-offset curve.
    - Displays computed `humanScore`, duration, Y-jitter, linearity, overshoot, plus a **"Simulate Bot Drag"** button so users can immediately compare human vs. linear synthetic trajectories.
 4. **Token Issuer & Live Decoder (`tokenPanel.ts`)**:
-   - Scene selector (`login`, `register`, `slider_verify`, `checkout`), buttons to invoke `getFyToken()`, `getUidToken()`, `getRiskHeaders()`, and live inspection of `window.__fyModule`.
-   - Built-in Token Decoder textarea with "Decode Latest FY / UID / PP" quick-fill buttons showing CRC32 validity badge and syntax-colored decoded JSON.
+   - Scene selector (`login`, `register`, `slider_verify`, `checkout`), buttons to invoke `getXxfToken()`, `getUidToken()`, `getRiskHeaders()`, and live inspection of `window.__xxfModule`.
+   - Built-in Token Decoder textarea with "Decode Latest XXF / UID / BH" quick-fill buttons showing CRC32 validity badge and syntax-colored decoded JSON.
 
 ---
 
 ## 9. Testing & Verification Plan
 
 1. **Unit & Integration Tests (Vitest + jsdom)**:
-   - `crypto.test.ts`: hash determinism, CRC32 check vectors, FY/UID/PP round-trip encoding/decoding, FY randomness (unique per call), UID determinism (identical for same payload), bit-flip tamper rejection.
+   - `crypto.test.ts`: hash determinism, CRC32 check vectors, XXF/UID/BH round-trip encoding/decoding, XXF randomness (unique per call), UID determinism (identical for same payload), bit-flip tamper rejection.
    - `slider.test.ts`: human curved drag scores high (>70); linear constant-speed drag or instant teleport scores low (<40); `compactTrail` bounded size.
    - `tracker.test.ts`: ring buffer cap, `isTrusted` ratio calculation, listener cleanup on `destroy()`.
    - `collector-runner.test.ts`: exception isolation, timeout enforcement, duration reporting.
    - `audio-collector.test.ts`: mocks `AudioContext` and asserts exact node chain `OscillatorNode(sawtooth) -> AnalyserNode -> ScriptProcessorNode -> GainNode(0) -> destination`; asserts `onaudioprocess` produces stable hash and **does NOT call `ctx.close()`** when `keepStreamAlive: true`; asserts `suspended` state transitions to `waiting-gesture` and resumes on gesture; asserts `releaseAudio()` stops oscillator, disconnects all nodes, and calls `ctx.close()`.
    - `collectors.test.ts`: tests remaining collectors under normal and missing/throwing browser APIs.
-   - `engine-facade.test.ts`: synchronous `getFyToken()` before & after async completion, `subscribe()` notifications, `getRiskHeaders()` structure, `window.__fyModule` & global shortcut mounting and cleanup.
-   - `npm run verify:obfuscated` (`scripts/verify-obfuscated.mjs`): evaluates the built `dist/obfuscated/fireye-clone.min.js` in a jsdom VM context and asserts `window.__fyModule.getFyToken()` and `window.getUidToken()` return valid decodable tokens while no decoder symbol is exposed on the obfuscated bundle.
+   - `engine-facade.test.ts`: synchronous `getXxfToken()` before & after async completion, `subscribe()` notifications, `getRiskHeaders()` structure, `window.__xxfModule` & global shortcut mounting and cleanup.
+   - `npm run verify:obfuscated` (`scripts/verify-obfuscated.mjs`): evaluates the built `dist/obfuscated/xxf.min.js` in a jsdom VM context and asserts `window.__xxfModule.getXxfToken()` and `window.getUidToken()` return valid decodable tokens while no decoder symbol is exposed on the obfuscated bundle.
 2. **Real Browser Verification**:
    - Start Vite dev server and inspect the interactive demo page in a real browser: verify all 11 collectors execute, realtime Web Audio waveform captures and keeps `AudioContext` running until "Release Audio Stream" is clicked, slider drag + bot simulation work, and token generation + CRC32 decoding work with zero console errors.

@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 import JavaScriptObfuscator from 'javascript-obfuscator';
 
 const root = process.cwd();
-const rawPath = resolve(root, 'dist/obfuscated/fireye-clone.raw.js');
-const outPath = resolve(root, 'dist/obfuscated/fireye-clone.min.js');
+const rawPath = resolve(root, 'dist/obfuscated/xxf.raw.js');
+const outPath = resolve(root, 'dist/obfuscated/xxf.min.js');
 
 console.log('[xxf] Building standalone IIFE bundle from src/sdk/dist-entry.ts...');
 execSync('npx vite build --config vite.obfuscated.config.ts', {

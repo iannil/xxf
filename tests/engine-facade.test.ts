@@ -99,27 +99,27 @@ afterEach(() => {
   delete window.AudioContext;
 });
 
-describe('RiskEngine + fireyejs facade', () => {
-  it('supports synchronous getFyToken/getUidToken/getRiskHeaders, mounts __fyModule, and updates on slider completion', async () => {
+describe('RiskEngine + XXF global facade', () => {
+  it('supports synchronous getXxfToken/getUidToken/getRiskHeaders, mounts __xxfModule, and updates on slider completion', async () => {
     const sdk = createRiskSDK({ appKey: 'test-app', asyncTimeoutMs: 200 });
     const notifications: number[] = [];
     const unsubscribe = sdk.subscribe((snap) => notifications.push(snap.updatedAt));
 
     sdk.init();
 
-    // Global fireyejs facade mounted immediately
+    // Global XXF facade mounted immediately
     const w = window as unknown as {
-      __fyModule?: { getFyToken: (s?: string) => string; getUidToken: () => string };
-      getFyToken?: (s?: string) => string;
+      __xxfModule?: { getXxfToken: (s?: string) => string; getUidToken: () => string };
+      getXxfToken?: (s?: string) => string;
       getUidToken?: () => string;
     };
-    expect(w.__fyModule).toBeDefined();
-    expect(typeof w.getFyToken).toBe('function');
+    expect(w.__xxfModule).toBeDefined();
+    expect(typeof w.getXxfToken).toBe('function');
     expect(typeof w.getUidToken).toBe('function');
 
     // Sync token available immediately before ready() resolves
-    const earlyFy = sdk.getFyToken('login');
-    const decodedEarly = decodeToken<{ sc: string; app: string; uid: string }>(earlyFy);
+    const earlyToken = sdk.getXxfToken('login');
+    const decodedEarly = decodeToken<{ sc: string; app: string; uid: string }>(earlyToken);
     expect(decodedEarly.valid).toBe(true);
     expect(decodedEarly.payload?.sc).toBe('login');
     expect(decodedEarly.payload?.app).toBe('test-app');
@@ -131,7 +131,7 @@ describe('RiskEngine + fireyejs facade', () => {
     expect(snapshot.collectors.screen.status).toBe('ok');
     expect(notifications.length).toBeGreaterThan(0);
 
-    // Record a slider trajectory and verify it appears in subsequent FY & bx-pp tokens
+    // Record a slider trajectory and verify it appears in subsequent XXF & xxf-bh tokens
     const session = sdk.createSliderSession(180);
     session.start(0, 20, 1000);
     for (let i = 1; i <= 15; i++) {
@@ -140,19 +140,19 @@ describe('RiskEngine + fireyejs facade', () => {
     session.end(180, 21, 1500);
 
     const headers = sdk.getRiskHeaders('slider_verify');
-    expect(headers['bx-ua'].startsWith('FY1!')).toBe(true);
-    expect(headers['bx-pp'].startsWith('PP1!')).toBe(true);
-    expect(headers['bx-umidtoken'].startsWith('UID1.')).toBe(true);
-    expect(headers['fy-token'].startsWith('FY1!')).toBe(true);
+    expect(headers['xxf-ua'].startsWith('XXF1!')).toBe(true);
+    expect(headers['xxf-bh'].startsWith('BH1!')).toBe(true);
+    expect(headers['xxf-uid'].startsWith('UID1.')).toBe(true);
+    expect(headers['xxf-token'].startsWith('XXF1!')).toBe(true);
 
-    const decodedUa = decodeToken<{ sl: { ok: boolean; hs: number } | null }>(headers['bx-ua']);
+    const decodedUa = decodeToken<{ sl: { ok: boolean; hs: number } | null }>(headers['xxf-ua']);
     expect(decodedUa.valid).toBe(true);
     expect(decodedUa.payload?.sl?.ok).toBe(true);
     expect((decodedUa.payload?.sl?.hs ?? 0) > 50).toBe(true);
 
-    const decodedPp = decodeToken<{ sl: { compactTrail: unknown[] } | null }>(headers['bx-pp']);
-    expect(decodedPp.valid).toBe(true);
-    expect((decodedPp.payload?.sl?.compactTrail.length ?? 0) > 0).toBe(true);
+    const decodedBh = decodeToken<{ sl: { compactTrail: unknown[] } | null }>(headers['xxf-bh']);
+    expect(decodedBh.valid).toBe(true);
+    expect((decodedBh.payload?.sl?.compactTrail.length ?? 0) > 0).toBe(true);
 
     const decodedUid = decodeToken<{ uid: string }>(w.getUidToken!());
     expect(decodedUid.valid).toBe(true);
@@ -160,7 +160,7 @@ describe('RiskEngine + fireyejs facade', () => {
 
     unsubscribe();
     await sdk.destroy();
-    expect(w.__fyModule).toBeUndefined();
+    expect(w.__xxfModule).toBeUndefined();
   });
 
   it('respects autoMountFacade/mountGlobalShortcuts options and implicit init via ready()', async () => {
@@ -175,12 +175,12 @@ describe('RiskEngine + fireyejs facade', () => {
     expect(snap.persistedUid).toBeNull();
 
     const w = window as unknown as {
-      __fyModule?: unknown;
-      getFyToken?: unknown;
+      __xxfModule?: unknown;
+      getXxfToken?: unknown;
       getUidToken?: unknown;
     };
-    expect(w.__fyModule).toBeUndefined();
-    expect(w.getFyToken).toBeUndefined();
+    expect(w.__xxfModule).toBeUndefined();
+    expect(w.getXxfToken).toBeUndefined();
     await sdkNoMount.destroy();
 
     const sdkNoShortcuts = createRiskSDK({
@@ -191,8 +191,8 @@ describe('RiskEngine + fireyejs facade', () => {
     });
     sdkNoShortcuts.init();
     sdkNoShortcuts.init(); // idempotent
-    expect(w.__fyModule).toBeDefined();
-    expect(w.getFyToken).toBeUndefined();
+    expect(w.__xxfModule).toBeDefined();
+    expect(w.getXxfToken).toBeUndefined();
     expect(w.getUidToken).toBeUndefined();
     await sdkNoShortcuts.destroy();
   });
@@ -201,17 +201,17 @@ describe('RiskEngine + fireyejs facade', () => {
     const w = window as unknown as {
       __XXF_NO_AUTO_INIT__?: boolean;
       __XXF_CREATE__?: unknown;
-      __fyModule?: { getFyToken: (s?: string) => string; destroy: () => Promise<void> };
-      getFyToken?: (s?: string) => string;
+      __xxfModule?: { getXxfToken: (s?: string) => string; destroy: () => Promise<void> };
+      getXxfToken?: (s?: string) => string;
     };
     delete w.__XXF_NO_AUTO_INIT__;
     await import('../src/sdk/dist-entry');
     expect(typeof w.__XXF_CREATE__).toBe('function');
-    expect(w.__fyModule).toBeDefined();
-    expect(typeof w.getFyToken).toBe('function');
-    const tok = w.__fyModule!.getFyToken('dist');
-    expect(tok.startsWith('FY1!')).toBe(true);
-    await w.__fyModule!.destroy();
+    expect(w.__xxfModule).toBeDefined();
+    expect(typeof w.getXxfToken).toBe('function');
+    const tok = w.__xxfModule!.getXxfToken('dist');
+    expect(tok.startsWith('XXF1!')).toBe(true);
+    await w.__xxfModule!.destroy();
   });
 
   it('persists uid only after stable collectors settle and reuses it in subsequent SDK instances', async () => {
@@ -226,13 +226,13 @@ describe('RiskEngine + fireyejs facade', () => {
 
     sdk1.init();
     // Immediately after synchronous init(), stable collectors have not settled yet
-    expect(localStorage.getItem('__xxf_umid_v1')).toBeNull();
+    expect(localStorage.getItem('__xxf_uid_v1')).toBeNull();
 
     const settled = await sdk1.ready(500);
     unsub();
 
     expect(settled.persistedUid).toBe(settled.uid);
-    expect(localStorage.getItem('__xxf_umid_v1')).toBe(settled.uid);
+    expect(localStorage.getItem('__xxf_uid_v1')).toBe(settled.uid);
     // No subscriber notification should observe a non-null persistedUid before all stable collectors settled
     for (const entry of seenDuringInit) {
       if (entry.persistedUid !== null) {
@@ -344,7 +344,7 @@ describe('RiskEngine + fireyejs facade', () => {
     const waitingSnap = await sdk.ready(500);
     expect(waitingSnap.collectors.audio.status).toBe('waiting-gesture');
     expect(waitingSnap.persistedUid).toBeNull();
-    expect(localStorage.getItem('__xxf_umid_v1')).toBeNull();
+    expect(localStorage.getItem('__xxf_uid_v1')).toBeNull();
 
     audioMock.setAllowResume(true);
     window.dispatchEvent(new Event('pointerdown'));
@@ -356,19 +356,19 @@ describe('RiskEngine + fireyejs facade', () => {
     const settledSnap = sdk.getSnapshot();
     expect(settledSnap.collectors.audio.status).toBe('ok');
     expect(settledSnap.persistedUid).toBe(settledSnap.uid);
-    expect(localStorage.getItem('__xxf_umid_v1')).toBe(settledSnap.uid);
+    expect(localStorage.getItem('__xxf_uid_v1')).toBe(settledSnap.uid);
     await sdk.destroy();
   });
 
   it('preserves pre-existing shortcuts when mountGlobalShortcuts=false and checks ownership on destroy()', async () => {
     const w = window as unknown as {
-      __fyModule?: unknown;
-      getFyToken?: (scene?: string) => string;
+      __xxfModule?: unknown;
+      getXxfToken?: (scene?: string) => string;
       getUidToken?: () => string;
     };
-    const customGetFyToken = () => 'custom-fy';
+    const customGetXxfToken = () => 'custom-xxf';
     const customGetUidToken = () => 'custom-uid';
-    w.getFyToken = customGetFyToken;
+    w.getXxfToken = customGetXxfToken;
     w.getUidToken = customGetUidToken;
 
     const sdkNoShortcuts = createRiskSDK({
@@ -378,16 +378,16 @@ describe('RiskEngine + fireyejs facade', () => {
       asyncTimeoutMs: 100
     });
     sdkNoShortcuts.init();
-    expect(w.__fyModule).toBeDefined();
-    expect(w.getFyToken).toBe(customGetFyToken);
+    expect(w.__xxfModule).toBeDefined();
+    expect(w.getXxfToken).toBe(customGetXxfToken);
     expect(w.getUidToken).toBe(customGetUidToken);
 
     await sdkNoShortcuts.destroy();
-    expect(w.__fyModule).toBeUndefined();
-    expect(w.getFyToken).toBe(customGetFyToken);
+    expect(w.__xxfModule).toBeUndefined();
+    expect(w.getXxfToken).toBe(customGetXxfToken);
     expect(w.getUidToken).toBe(customGetUidToken);
 
-    delete w.getFyToken;
+    delete w.getXxfToken;
     delete w.getUidToken;
 
     const sdkA = createRiskSDK({
@@ -397,8 +397,8 @@ describe('RiskEngine + fireyejs facade', () => {
       asyncTimeoutMs: 100
     });
     sdkA.init();
-    const facadeA = w.__fyModule;
-    const shortcutA = w.getFyToken;
+    const facadeA = w.__xxfModule;
+    const shortcutA = w.getXxfToken;
 
     const sdkB = createRiskSDK({
       appKey: 'sdk-b',
@@ -407,21 +407,21 @@ describe('RiskEngine + fireyejs facade', () => {
       asyncTimeoutMs: 100
     });
     sdkB.init();
-    const facadeB = w.__fyModule;
-    const shortcutB = w.getFyToken;
+    const facadeB = w.__xxfModule;
+    const shortcutB = w.getXxfToken;
     expect(facadeB).not.toBe(facadeA);
     expect(shortcutB).not.toBe(shortcutA);
 
     await sdkA.destroy();
-    expect(w.__fyModule).toBe(facadeB);
-    expect(w.getFyToken).toBe(shortcutB);
+    expect(w.__xxfModule).toBe(facadeB);
+    expect(w.getXxfToken).toBe(shortcutB);
 
     await sdkB.destroy();
-    expect(w.__fyModule).toBeUndefined();
-    expect(w.getFyToken).toBeUndefined();
+    expect(w.__xxfModule).toBeUndefined();
+    expect(w.getXxfToken).toBeUndefined();
   });
 
-  it('computes BOT_OR_AI verdict when CDP Runtime.enable & synthetic behavior signals fire and embeds bs/br into FY token', async () => {
+  it('computes BOT_OR_AI verdict when CDP Runtime.enable & synthetic behavior signals fire and embeds bs/br into XXF token', async () => {
     const debugSpy = vi.spyOn(console, 'debug').mockImplementation((arg: unknown) => {
       if (arg instanceof Error) {
         void arg.stack;
@@ -455,10 +455,10 @@ describe('RiskEngine + fireyejs facade', () => {
     expect(snap.verdict.botScore).toBeGreaterThanOrEqual(50);
     expect(snap.verdict.reasons.some((r) => /CDP/i.test(r))).toBe(true);
 
-    const decodedFy = decodeToken<{ bs: number; br: string[] }>(sdk.getFyToken('login'));
-    expect(decodedFy.valid).toBe(true);
-    expect(decodedFy.payload?.bs).toBe(snap.verdict.botScore);
-    expect(decodedFy.payload?.br.length).toBeGreaterThan(0);
+    const decodedToken = decodeToken<{ bs: number; br: string[] }>(sdk.getXxfToken('login'));
+    expect(decodedToken.valid).toBe(true);
+    expect(decodedToken.payload?.bs).toBe(snap.verdict.botScore);
+    expect(decodedToken.payload?.br.length).toBeGreaterThan(0);
 
     btn.remove();
     debugSpy.mockRestore();

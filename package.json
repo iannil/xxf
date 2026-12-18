@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Standalone browser fingerprinting and anti-bot risk-control SDK replicating fireyejs realtime Web Audio fingerprinting",
+  "description": "小旋风 (XXF) — Standalone browser fingerprinting, realtime Web Audio telemetry, and anti-bot risk-control SDK",
   "scripts": {
     "dev": "vite",
     "test": "vitest run",

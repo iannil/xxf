@@ -149,10 +149,10 @@ export interface RiskSnapshot {
 }
 
 export interface RiskHeaders {
-  'bx-ua': string;
-  'bx-pp': string;
-  'bx-umidtoken': string;
-  'fy-token': string;
+  'xxf-ua': string;
+  'xxf-bh': string;
+  'xxf-uid': string;
+  'xxf-token': string;
 }
 
 export interface RiskSDKOptions {
@@ -173,7 +173,7 @@ export interface RiskSDK {
   ready(timeoutMs?: number): Promise<RiskSnapshot>;
   getSnapshot(): RiskSnapshot;
   subscribe(listener: (snapshot: RiskSnapshot) => void): () => void;
-  getFyToken(scene?: string): string;
+  getXxfToken(scene?: string): string;
   getUidToken(): string;
   getRiskHeaders(scene?: string): RiskHeaders;
   createSliderSession(targetDistance: number): SliderSession;
@@ -183,9 +183,9 @@ export interface RiskSDK {
   destroy(): Promise<void>;
 }
 
-export interface FireyeModuleFacade {
+export interface XxfModuleFacade {
   version: string;
-  getFyToken(scene?: string): string;
+  getXxfToken(scene?: string): string;
   getUidToken(): string;
   getRiskParams(scene?: string): RiskHeaders;
   getSnapshot(): RiskSnapshot;
@@ -194,7 +194,7 @@ export interface FireyeModuleFacade {
   destroy(): Promise<void>;
 }
 
-export type TokenKind = 'FY' | 'UID' | 'PP';
+export type TokenKind = 'XXF' | 'UID' | 'BH';
 
 export interface DecodedToken<T = Record<string, unknown>> {
   valid: boolean;

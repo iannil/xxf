@@ -20,18 +20,18 @@ describe('crypto/hash', () => {
 });
 
 describe('crypto/codec + decoder', () => {
-  it('round-trips FY token with unique salt per invocation', () => {
+  it('round-trips XXF token with unique salt per invocation', () => {
     const payload = { v: 1, app: 'demo', sc: 'login', uid: 'deadbeef' };
-    const t1 = encodeToken('FY', payload);
-    const t2 = encodeToken('FY', payload);
+    const t1 = encodeToken('XXF', payload);
+    const t2 = encodeToken('XXF', payload);
 
-    expect(t1.startsWith('FY1!')).toBe(true);
-    expect(t2.startsWith('FY1!')).toBe(true);
+    expect(t1.startsWith('XXF1!')).toBe(true);
+    expect(t2.startsWith('XXF1!')).toBe(true);
     expect(t1).not.toBe(t2);
 
     const decoded = decodeToken(t1);
     expect(decoded.valid).toBe(true);
-    expect(decoded.kind).toBe('FY');
+    expect(decoded.kind).toBe('XXF');
     expect(decoded.version).toBe(1);
     expect(decoded.payload).toEqual(payload);
   });
@@ -50,22 +50,22 @@ describe('crypto/codec + decoder', () => {
     expect(decoded.payload).toEqual(payload);
   });
 
-  it('round-trips PP token with UTF-8 Chinese characters', () => {
+  it('round-trips BH token with UTF-8 Chinese characters', () => {
     const payload = { v: 1, sc: '滑块验证', hs: 92 };
-    const token = encodeToken('PP', payload);
-    expect(token.startsWith('PP1!')).toBe(true);
+    const token = encodeToken('BH', payload);
+    expect(token.startsWith('BH1!')).toBe(true);
 
     const decoded = decodeToken(token);
     expect(decoded.valid).toBe(true);
-    expect(decoded.kind).toBe('PP');
+    expect(decoded.kind).toBe('BH');
     expect(decoded.payload).toEqual(payload);
   });
 
   it('rejects tampered token via CRC32 mismatch', () => {
-    const token = encodeToken('FY', { v: 1, sc: 'login' });
-    const body = token.slice(4);
+    const token = encodeToken('XXF', { v: 1, sc: 'login' });
+    const body = token.slice(5);
     const flippedChar = body[8] === 'A' ? 'B' : 'A';
-    const tampered = 'FY1!' + body.slice(0, 8) + flippedChar + body.slice(9);
+    const tampered = 'XXF1!' + body.slice(0, 8) + flippedChar + body.slice(9);
 
     const decoded = decodeToken(tampered);
     expect(decoded.valid).toBe(false);
@@ -73,7 +73,7 @@ describe('crypto/codec + decoder', () => {
   });
 
   it('rejects wrong secret key and invalid prefix', () => {
-    const token = encodeToken('FY', { v: 1, ok: true }, 'custom-key-A');
+    const token = encodeToken('XXF', { v: 1, ok: true }, 'custom-key-A');
     expect(decodeToken(token, 'custom-key-A').valid).toBe(true);
     expect(decodeToken(token, 'custom-key-B').valid).toBe(false);
     expect(decodeToken('BAD!1234').valid).toBe(false);

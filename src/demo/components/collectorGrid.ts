@@ -125,7 +125,7 @@ export function renderCollectorGrid(container: HTMLElement, snapshot: RiskSnapsh
       </div>
       <div class="metric-box">
         <div class="metric-label">Global Facade</div>
-        <div class="metric-value">${typeof (window as unknown as { __fyModule?: unknown }).__fyModule !== 'undefined' ? 'window.__fyModule ✓' : 'unmounted'}</div>
+        <div class="metric-value">${typeof (window as unknown as { __xxfModule?: unknown }).__xxfModule !== 'undefined' ? 'window.__xxfModule ✓' : 'unmounted'}</div>
       </div>
     </div>
     <div class="collector-grid">${cardsHtml}</div>

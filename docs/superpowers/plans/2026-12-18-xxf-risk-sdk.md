@@ -1,14 +1,14 @@
-# XXF Fireye-Like Risk SDK & Interactive Demo Implementation Plan
+# XXF 小旋风 (XXF) Risk SDK & Interactive Demo Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build a standalone, zero-runtime-dependency TypeScript browser fingerprinting and anti-bot risk-control SDK (`xxf`) faithfully replicating `fireyejs`'s realtime Web Audio graph (`OscillatorNode(sawtooth) -> AnalyserNode -> ScriptProcessorNode -> GainNode(0) -> destination` without default `close()`), paired with an interactive visualization demo and an optional obfuscated single-file build.
+**Goal:** Build a standalone, zero-runtime-dependency TypeScript browser fingerprinting and anti-bot risk-control SDK (`xxf`) faithfully replicating XXF's realtime Web Audio graph (`OscillatorNode(sawtooth) -> AnalyserNode -> ScriptProcessorNode -> GainNode(0) -> destination` without default `close()`), paired with an interactive visualization demo and an optional obfuscated single-file build.
 
-**Architecture:** Modular collector pipeline (`src/sdk/collectors/*`) orchestrated by `RiskEngine` (`src/sdk/core/engine.ts`) with per-probe error/timeout isolation, passive behavior + slider trajectory tracking (`src/sdk/behavior/*`), zero-dep binary envelope + salted stream-cipher token codec (`src/sdk/crypto/*`), a `fireyejs`-compatible global facade (`window.__fyModule` / `getFyToken` / `getUidToken`), and a framework-free instrumentation demo (`src/demo/*`).
+**Architecture:** Modular collector pipeline (`src/sdk/collectors/*`) orchestrated by `RiskEngine` (`src/sdk/core/engine.ts`) with per-probe error/timeout isolation, passive behavior + slider trajectory tracking (`src/sdk/behavior/*`), zero-dep binary envelope + salted stream-cipher token codec (`src/sdk/crypto/*`), a XXF global global facade (`window.__xxfModule` / `getXxfToken` / `getUidToken`), and a framework-free instrumentation demo (`src/demo/*`).
 
 **Tech Stack:** TypeScript 5, Vite 6, `vite-plugin-dts`, Vitest 3 + jsdom, `javascript-obfuscator` (devDependency only). Node v24.14.0 (`/Users/rong.zhu/.nvm/versions/node/v24.14.0/bin` on `PATH`).
 
-**Spec:** [docs/superpowers/specs/2026-12-18-fireye-risk-sdk-design.md](file:///Users/rong.zhu/Code/zhurong/xxf/docs/superpowers/specs/2026-12-18-fireye-risk-sdk-design.md)
+**Spec:** [docs/superpowers/specs/2026-12-18-xxf-risk-sdk-design.md](file:///Users/rong.zhu/Code/zhurong/xxf/docs/superpowers/specs/2026-12-18-xxf-risk-sdk-design.md)
 
 ## Global Constraints
 
@@ -50,7 +50,7 @@
 **Interfaces:**
 - Consumes: None (foundational layer).
 - Produces:
-  - `src/sdk/types.ts`: `CollectorId`, `CollectorStatus`, `CollectorResult<T>`, `AudioCollectorValue`, `BehaviorSummary`, `SliderPoint`, `SliderReport`, `SliderSession`, `RiskSnapshot`, `RiskHeaders`, `RiskSDKOptions`, `RiskSDK`, `FireyeModuleFacade`, `TokenKind`, `DecodedToken<T>`
+  - `src/sdk/types.ts`: `CollectorId`, `CollectorStatus`, `CollectorResult<T>`, `AudioCollectorValue`, `BehaviorSummary`, `SliderPoint`, `SliderReport`, `SliderSession`, `RiskSnapshot`, `RiskHeaders`, `RiskSDKOptions`, `RiskSDK`, `XxfModuleFacade`, `TokenKind`, `DecodedToken<T>`
   - `src/sdk/crypto/hash.ts`: `fnv1a32(input: string, seed?: number): number`, `murmur3_32(input: string, seed?: number): number`, `hash64(input: string): string`, `hash128(input: string): string`, `crc32(bytes: Uint8Array): number`
   - `src/sdk/crypto/codec.ts`: `DEFAULT_SECRET_KEY: string`, `encodeToken(kind: TokenKind, payload: Record<string, unknown>, secretKey?: string): string`, `base64UrlEncode(bytes: Uint8Array): string`, `base64UrlDecode(str: string): Uint8Array`, `streamCipher(data: Uint8Array, key: string, salt: Uint8Array): Uint8Array`
   - `src/sdk/crypto/decoder.ts`: `decodeToken<T = Record<string, unknown>>(token: string, secretKey?: string): DecodedToken<T>`
@@ -72,7 +72,7 @@ Write `package.json`:
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Standalone browser fingerprinting and anti-bot risk-control SDK replicating fireyejs realtime Web Audio fingerprinting",
+  "description": "Standalone browser fingerprinting and anti-bot risk-control SDK replicating XXF realtime Web Audio fingerprinting",
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
@@ -175,7 +175,7 @@ export default defineConfig({
       entry: 'src/sdk/dist-entry.ts',
       name: '__XXF_BUNDLE__',
       formats: ['iife'],
-      fileName: () => 'fireye-clone.raw.js'
+      fileName: () => 'xxf.raw.js'
     }
   }
 });
@@ -318,10 +318,10 @@ export interface RiskSnapshot {
 }
 
 export interface RiskHeaders {
-  'bx-ua': string;
-  'bx-pp': string;
-  'bx-umidtoken': string;
-  'fy-token': string;
+  'xxf-ua': string;
+  'xxf-bh': string;
+  'xxf-uid': string;
+  'xxf-token': string;
 }
 
 export interface RiskSDKOptions {
@@ -342,7 +342,7 @@ export interface RiskSDK {
   ready(timeoutMs?: number): Promise<RiskSnapshot>;
   getSnapshot(): RiskSnapshot;
   subscribe(listener: (snapshot: RiskSnapshot) => void): () => void;
-  getFyToken(scene?: string): string;
+  getXxfToken(scene?: string): string;
   getUidToken(): string;
   getRiskHeaders(scene?: string): RiskHeaders;
   createSliderSession(targetDistance: number): SliderSession;
@@ -352,9 +352,9 @@ export interface RiskSDK {
   destroy(): Promise<void>;
 }
 
-export interface FireyeModuleFacade {
+export interface XxfModuleFacade {
   version: string;
-  getFyToken(scene?: string): string;
+  getXxfToken(scene?: string): string;
   getUidToken(): string;
   getRiskParams(scene?: string): RiskHeaders;
   getSnapshot(): RiskSnapshot;
@@ -363,7 +363,7 @@ export interface FireyeModuleFacade {
   destroy(): Promise<void>;
 }
 
-export type TokenKind = 'FY' | 'UID' | 'PP';
+export type TokenKind = 'XXF' | 'UID' | 'BH';
 
 export interface DecodedToken<T = Record<string, unknown>> {
   valid: boolean;
@@ -402,18 +402,18 @@ describe('crypto/hash', () => {
 });
 
 describe('crypto/codec + decoder', () => {
-  it('round-trips FY token with unique salt per invocation', () => {
+  it('round-trips XXF token with unique salt per invocation', () => {
     const payload = { v: 1, app: 'demo', sc: 'login', uid: 'deadbeef' };
-    const t1 = encodeToken('FY', payload);
-    const t2 = encodeToken('FY', payload);
+    const t1 = encodeToken('XXF', payload);
+    const t2 = encodeToken('XXF', payload);
 
-    expect(t1.startsWith('FY1!')).toBe(true);
-    expect(t2.startsWith('FY1!')).toBe(true);
+    expect(t1.startsWith('XXF1!')).toBe(true);
+    expect(t2.startsWith('XXF1!')).toBe(true);
     expect(t1).not.toBe(t2);
 
     const decoded = decodeToken(t1);
     expect(decoded.valid).toBe(true);
-    expect(decoded.kind).toBe('FY');
+    expect(decoded.kind).toBe('XXF');
     expect(decoded.version).toBe(1);
     expect(decoded.payload).toEqual(payload);
   });
@@ -432,22 +432,22 @@ describe('crypto/codec + decoder', () => {
     expect(decoded.payload).toEqual(payload);
   });
 
-  it('round-trips PP token with UTF-8 Chinese characters', () => {
+  it('round-trips BH token with UTF-8 Chinese characters', () => {
     const payload = { v: 1, sc: '滑块验证', hs: 92 };
-    const token = encodeToken('PP', payload);
-    expect(token.startsWith('PP1!')).toBe(true);
+    const token = encodeToken('BH', payload);
+    expect(token.startsWith('BH1!')).toBe(true);
 
     const decoded = decodeToken(token);
     expect(decoded.valid).toBe(true);
-    expect(decoded.kind).toBe('PP');
+    expect(decoded.kind).toBe('BH');
     expect(decoded.payload).toEqual(payload);
   });
 
   it('rejects tampered token via CRC32 mismatch', () => {
-    const token = encodeToken('FY', { v: 1, sc: 'login' });
+    const token = encodeToken('XXF', { v: 1, sc: 'login' });
     const body = token.slice(4);
     const flippedChar = body[8] === 'A' ? 'B' : 'A';
-    const tampered = 'FY1!' + body.slice(0, 8) + flippedChar + body.slice(9);
+    const tampered = 'XXF1!' + body.slice(0, 8) + flippedChar + body.slice(9);
 
     const decoded = decodeToken(tampered);
     expect(decoded.valid).toBe(false);
@@ -455,7 +455,7 @@ describe('crypto/codec + decoder', () => {
   });
 
   it('rejects wrong secret key and invalid prefix', () => {
-    const token = encodeToken('FY', { v: 1, ok: true }, 'custom-key-A');
+    const token = encodeToken('XXF', { v: 1, ok: true }, 'custom-key-A');
     expect(decodeToken(token, 'custom-key-A').valid).toBe(true);
     expect(decodeToken(token, 'custom-key-B').valid).toBe(false);
     expect(decodeToken('BAD!1234').valid).toBe(false);
@@ -556,18 +556,18 @@ import type { TokenKind } from '../types';
 import { crc32, fnv1a32 } from './hash';
 
 export const TOKEN_VERSION = 1;
-export const DEFAULT_SECRET_KEY = 'xxf::awsc-fireye-clone::v1::k9x3';
+export const DEFAULT_SECRET_KEY = 'xxf::xiaoxuanfeng-risk-sdk::v1::k9x3';
 
 export const KIND_TO_BYTE: Record<TokenKind, number> = {
-  FY: 1,
+  XXF: 1,
   UID: 2,
-  PP: 3
+  BH: 3
 };
 
 export const KIND_TO_PREFIX: Record<TokenKind, string> = {
-  FY: 'FY1!',
+  XXF: 'XXF1!',
   UID: 'UID1.',
-  PP: 'PP1!'
+  BH: 'BH1!'
 };
 
 export function utf8Encode(text: string): Uint8Array {
@@ -760,9 +760,9 @@ import {
 import { crc32 } from './hash';
 
 const PREFIX_LIST: Array<[TokenKind, string]> = [
-  ['FY', KIND_TO_PREFIX.FY],
+  ['XXF', KIND_TO_PREFIX.XXF],
   ['UID', KIND_TO_PREFIX.UID],
-  ['PP', KIND_TO_PREFIX.PP]
+  ['BH', KIND_TO_PREFIX.BH]
 ];
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -780,7 +780,7 @@ export function decodeToken<T = Record<string, unknown>>(
   const trimmed = token.trim();
   const matched = PREFIX_LIST.find(([, prefix]) => trimmed.startsWith(prefix));
   if (!matched) {
-    return { valid: false, error: 'Unsupported token prefix (expected FY1!, UID1., or PP1!)' };
+    return { valid: false, error: 'Unsupported token prefix (expected XXF1!, UID1., or BH1!)' };
   }
 
   const [kind, prefix] = matched;
@@ -1112,7 +1112,7 @@ afterEach(() => {
   delete window.AudioContext;
 });
 
-describe('collectors/audio (realtime fireyejs chain)', () => {
+describe('collectors/audio (realtime XXF chain)', () => {
   it('wires exact Oscillator(sawtooth)->Analyser->ScriptProcessor->Gain(0)->destination chain and keeps stream alive by default', async () => {
     const graph = installMockAudioContext('running');
     const updates: string[] = [];
@@ -1122,7 +1122,7 @@ describe('collectors/audio (realtime fireyejs chain)', () => {
 
     const startPromise = controller.start();
 
-    // Verify exact fireyejs node topology
+    // Verify exact XXF node topology
     expect(graph.oscType).toBe('sawtooth');
     expect(graph.oscFreq).toBe(10000);
     expect(graph.oscStarted).toBe(true);
@@ -1150,7 +1150,7 @@ describe('collectors/audio (realtime fireyejs chain)', () => {
     expect(result.value?.waveformPreview).toHaveLength(128);
     expect(result.value?.streamKeptAlive).toBe(true);
 
-    // Crucial fireyejs fidelity: AudioContext is NOT closed automatically
+    // Crucial XXF fidelity: AudioContext is NOT closed automatically
     expect(graph.closedCount).toBe(0);
     expect(graph.oscStopped).toBe(false);
     expect(graph.state).toBe('running');
@@ -1551,7 +1551,7 @@ export function createRealtimeAudioCollector(
         gainNode.gain.value = 0;
       }
 
-      // Exact fireyejs realtime graph:
+      // Exact XXF realtime graph:
       // OscillatorNode(sawtooth) -> AnalyserNode -> ScriptProcessorNode -> GainNode(0) -> destination
       oscillator.connect(analyser);
       analyser.connect(processor);
@@ -1732,7 +1732,7 @@ Expected: PASS (all tests green).
 
 ```bash
 git add src/sdk/core/collector.ts src/sdk/collectors/audio.ts tests/collector-runner.test.ts tests/audio-collector.test.ts
-git commit -m "feat: add collector runner and realtime fireyejs Web Audio collector"
+git commit -m "feat: add collector runner and realtime XXF Web Audio collector"
 ```
 
 ---
@@ -3311,7 +3311,7 @@ git commit -m "feat: add passive behavior tracker and slider trajectory analyzer
 
 ---
 
-### Task 6: RiskEngine, `fireyejs` Global Facade & SDK Entrypoints
+### Task 6: RiskEngine, XXF Global Facade & SDK Entrypoints
 
 **Files:**
 - Create: `src/sdk/core/engine.ts`
@@ -3324,9 +3324,9 @@ git commit -m "feat: add passive behavior tracker and slider trajectory analyzer
 - Consumes: `src/sdk/types.ts`, `src/sdk/core/collector.ts`, `src/sdk/collectors/index.ts`, `src/sdk/behavior/tracker.ts`, `src/sdk/behavior/slider.ts`, `src/sdk/crypto/hash.ts`, `src/sdk/crypto/codec.ts`
 - Produces:
   - `src/sdk/core/engine.ts`: `SDK_VERSION`, `createRiskSDK(options?: RiskSDKOptions): RiskSDK`
-  - `src/sdk/core/facade.ts`: `installGlobalFacade(sdk: RiskSDK, mountShortcuts?: boolean): FireyeModuleFacade`, `uninstallGlobalFacade(): void`
+  - `src/sdk/core/facade.ts`: `installGlobalFacade(sdk: RiskSDK, mountShortcuts?: boolean): XxfModuleFacade`, `uninstallGlobalFacade(): void`
   - `src/sdk/index.ts`: full library exports (`createRiskSDK`, `decodeToken`, `installGlobalFacade`, `uninstallGlobalFacade`, `ALL_COLLECTOR_IDS`, `SDK_VERSION`, all types)
-  - `src/sdk/dist-entry.ts`: standalone script entry WITHOUT `decodeToken` that auto-initializes and installs `window.__fyModule`, `window.getFyToken`, `window.getUidToken`
+  - `src/sdk/dist-entry.ts`: standalone script entry WITHOUT `decodeToken` that auto-initializes and installs `window.__xxfModule`, `window.getXxfToken`, `window.getUidToken`
 
 - [ ] **Step 1: Write failing test `tests/engine-facade.test.ts`**
 
@@ -3339,27 +3339,27 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe('RiskEngine + fireyejs facade', () => {
-  it('supports synchronous getFyToken/getUidToken/getRiskHeaders, mounts __fyModule, and updates on slider completion', async () => {
+describe('RiskEngine + XXF facade', () => {
+  it('supports synchronous getXxfToken/getUidToken/getRiskHeaders, mounts __xxfModule, and updates on slider completion', async () => {
     const sdk = createRiskSDK({ appKey: 'test-app', asyncTimeoutMs: 200 });
     const notifications: number[] = [];
     const unsubscribe = sdk.subscribe((snap) => notifications.push(snap.updatedAt));
 
     sdk.init();
 
-    // Global fireyejs facade mounted immediately
+    // Global XXF facade mounted immediately
     const w = window as unknown as {
-      __fyModule?: { getFyToken: (s?: string) => string; getUidToken: () => string };
-      getFyToken?: (s?: string) => string;
+      __xxfModule?: { getXxfToken: (s?: string) => string; getUidToken: () => string };
+      getXxfToken?: (s?: string) => string;
       getUidToken?: () => string;
     };
-    expect(w.__fyModule).toBeDefined();
-    expect(typeof w.getFyToken).toBe('function');
+    expect(w.__xxfModule).toBeDefined();
+    expect(typeof w.getXxfToken).toBe('function');
     expect(typeof w.getUidToken).toBe('function');
 
     // Sync token available immediately before ready() resolves
-    const earlyFy = sdk.getFyToken('login');
-    const decodedEarly = decodeToken<{ sc: string; app: string; uid: string }>(earlyFy);
+    const earlyXxf = sdk.getXxfToken('login');
+    const decodedEarly = decodeToken<{ sc: string; app: string; uid: string }>(earlyXxf);
     expect(decodedEarly.valid).toBe(true);
     expect(decodedEarly.payload?.sc).toBe('login');
     expect(decodedEarly.payload?.app).toBe('test-app');
@@ -3371,7 +3371,7 @@ describe('RiskEngine + fireyejs facade', () => {
     expect(snapshot.collectors.screen.status).toBe('ok');
     expect(notifications.length).toBeGreaterThan(0);
 
-    // Record a slider trajectory and verify it appears in subsequent FY & bx-pp tokens
+    // Record a slider trajectory and verify it appears in subsequent XXF & xxf-bh tokens
     const session = sdk.createSliderSession(180);
     session.start(0, 20, 1000);
     for (let i = 1; i <= 15; i++) {
@@ -3380,19 +3380,19 @@ describe('RiskEngine + fireyejs facade', () => {
     session.end(180, 21, 1500);
 
     const headers = sdk.getRiskHeaders('slider_verify');
-    expect(headers['bx-ua'].startsWith('FY1!')).toBe(true);
-    expect(headers['bx-pp'].startsWith('PP1!')).toBe(true);
-    expect(headers['bx-umidtoken'].startsWith('UID1.')).toBe(true);
-    expect(headers['fy-token'].startsWith('FY1!')).toBe(true);
+    expect(headers['xxf-ua'].startsWith('XXF1!')).toBe(true);
+    expect(headers['xxf-bh'].startsWith('BH1!')).toBe(true);
+    expect(headers['xxf-uid'].startsWith('UID1.')).toBe(true);
+    expect(headers['xxf-token'].startsWith('XXF1!')).toBe(true);
 
-    const decodedUa = decodeToken<{ sl: { ok: boolean; hs: number } | null }>(headers['bx-ua']);
+    const decodedUa = decodeToken<{ sl: { ok: boolean; hs: number } | null }>(headers['xxf-ua']);
     expect(decodedUa.valid).toBe(true);
     expect(decodedUa.payload?.sl?.ok).toBe(true);
     expect((decodedUa.payload?.sl?.hs ?? 0) > 50).toBe(true);
 
-    const decodedPp = decodeToken<{ sl: { compactTrail: unknown[] } | null }>(headers['bx-pp']);
-    expect(decodedPp.valid).toBe(true);
-    expect((decodedPp.payload?.sl?.compactTrail.length ?? 0) > 0).toBe(true);
+    const decodedBh = decodeToken<{ sl: { compactTrail: unknown[] } | null }>(headers['xxf-bh']);
+    expect(decodedBh.valid).toBe(true);
+    expect((decodedBh.payload?.sl?.compactTrail.length ?? 0) > 0).toBe(true);
 
     const decodedUid = decodeToken<{ uid: string }>(w.getUidToken!());
     expect(decodedUid.valid).toBe(true);
@@ -3400,7 +3400,7 @@ describe('RiskEngine + fireyejs facade', () => {
 
     unsubscribe();
     await sdk.destroy();
-    expect(w.__fyModule).toBeUndefined();
+    expect(w.__xxfModule).toBeUndefined();
   });
 });
 ```
@@ -3414,18 +3414,18 @@ Expected: FAIL.
 
 Write `src/sdk/core/facade.ts`:
 ```ts
-import { SDK_VERSION, type FireyeModuleFacade, type RiskSDK } from '../types';
+import { SDK_VERSION, type XxfModuleFacade, type RiskSDK } from '../types';
 
-interface WindowWithFireye extends Window {
-  __fyModule?: FireyeModuleFacade;
-  getFyToken?: (scene?: string) => string;
+interface WindowWithXxf extends Window {
+  __xxfModule?: XxfModuleFacade;
+  getXxfToken?: (scene?: string) => string;
   getUidToken?: () => string;
 }
 
-export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): FireyeModuleFacade {
-  const facade: FireyeModuleFacade = {
+export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): XxfModuleFacade {
+  const facade: XxfModuleFacade = {
     version: SDK_VERSION,
-    getFyToken: (scene?: string) => sdk.getFyToken(scene),
+    getXxfToken: (scene?: string) => sdk.getXxfToken(scene),
     getUidToken: () => sdk.getUidToken(),
     getRiskParams: (scene?: string) => sdk.getRiskHeaders(scene),
     getSnapshot: () => sdk.getSnapshot(),
@@ -3435,10 +3435,10 @@ export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): Fireye
   };
 
   if (typeof window !== 'undefined') {
-    const w = window as WindowWithFireye;
-    w.__fyModule = facade;
+    const w = window as WindowWithXxf;
+    w.__xxfModule = facade;
     if (mountShortcuts) {
-      w.getFyToken = (scene?: string) => sdk.getFyToken(scene);
+      w.getXxfToken = (scene?: string) => sdk.getXxfToken(scene);
       w.getUidToken = () => sdk.getUidToken();
     }
   }
@@ -3448,9 +3448,9 @@ export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): Fireye
 
 export function uninstallGlobalFacade(): void {
   if (typeof window === 'undefined') return;
-  const w = window as WindowWithFireye;
-  delete w.__fyModule;
-  delete w.getFyToken;
+  const w = window as WindowWithXxf;
+  delete w.__xxfModule;
+  delete w.getXxfToken;
   delete w.getUidToken;
 }
 ```
@@ -3493,7 +3493,7 @@ import {
 import { runCollector } from './collector';
 import { installGlobalFacade, uninstallGlobalFacade } from './facade';
 
-const UMID_STORAGE_KEY = '__xxf_umid_v1';
+const UID_STORAGE_KEY = '__xxf_uid_v1';
 
 function createInitialCollectors(): Record<CollectorId, CollectorResult> {
   const map = {} as Record<CollectorId, CollectorResult>;
@@ -3512,7 +3512,7 @@ function createInitialCollectors(): Record<CollectorId, CollectorResult> {
 function readPersistedUid(): string | null {
   try {
     if (typeof localStorage !== 'undefined') {
-      return localStorage.getItem(UMID_STORAGE_KEY);
+      return localStorage.getItem(UID_STORAGE_KEY);
     }
   } catch {
     // Ignore restricted storage
@@ -3522,8 +3522,8 @@ function readPersistedUid(): string | null {
 
 function writePersistedUid(uid: string): void {
   try {
-    if (typeof localStorage !== 'undefined' && !localStorage.getItem(UMID_STORAGE_KEY)) {
-      localStorage.setItem(UMID_STORAGE_KEY, uid);
+    if (typeof localStorage !== 'undefined' && !localStorage.getItem(UID_STORAGE_KEY)) {
+      localStorage.setItem(UID_STORAGE_KEY, uid);
     }
   } catch {
     // Ignore restricted storage
@@ -3616,7 +3616,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     notify();
   };
 
-  const getFyToken = (scene = 'default'): string => {
+  const getXxfToken = (scene = 'default'): string => {
     const snap = buildSnapshot();
     const fp: Record<string, string> = {};
     const st: Record<string, string> = {};
@@ -3656,7 +3656,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
         : null
     };
 
-    return encodeToken('FY', payload, secretKey);
+    return encodeToken('XXF', payload, secretKey);
   };
 
   const getUidToken = (): string => {
@@ -3676,7 +3676,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     return encodeToken('UID', payload, secretKey);
   };
 
-  const getPpToken = (scene = 'default'): string => {
+  const getBhToken = (scene = 'default'): string => {
     const snap = buildSnapshot();
     const payload = {
       v: 1,
@@ -3700,16 +3700,16 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
           }
         : null
     };
-    return encodeToken('PP', payload, secretKey);
+    return encodeToken('BH', payload, secretKey);
   };
 
   const getRiskHeaders = (scene = 'default'): RiskHeaders => {
-    const fy = getFyToken(scene);
+    const fy = getXxfToken(scene);
     return {
-      'bx-ua': fy,
-      'bx-pp': getPpToken(scene),
-      'bx-umidtoken': getUidToken(),
-      'fy-token': fy
+      'xxf-ua': fy,
+      'xxf-bh': getBhToken(scene),
+      'xxf-uid': getUidToken(),
+      'xxf-token': fy
     };
   };
 
@@ -3767,7 +3767,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       };
     },
 
-    getFyToken,
+    getXxfToken,
     getUidToken,
     getRiskHeaders,
 
@@ -3858,7 +3858,7 @@ Expected: ALL tests pass and `tsc --noEmit` exits 0.
 
 ```bash
 git add src/sdk/core/facade.ts src/sdk/core/engine.ts src/sdk/index.ts src/sdk/dist-entry.ts tests/engine-facade.test.ts
-git commit -m "feat: add RiskEngine, fireyejs global facade, and SDK entrypoints"
+git commit -m "feat: add RiskEngine, XXF global facade, and SDK entrypoints"
 ```
 
 ---
@@ -3887,7 +3887,7 @@ Write `index.html`:
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>XXF — Fireye-Style Browser Fingerprint &amp; Risk SDK Lab</title>
+    <title>XXF — 小旋风 (XXF) Browser Fingerprint &amp; Risk SDK Lab</title>
   </head>
   <body>
     <div id="app"></div>
@@ -4377,7 +4377,7 @@ export function renderCollectorGrid(container: HTMLElement, snapshot: RiskSnapsh
       </div>
       <div class="metric-box">
         <div class="metric-label">Global Facade</div>
-        <div class="metric-value">${typeof (window as unknown as { __fyModule?: unknown }).__fyModule !== 'undefined' ? 'window.__fyModule ✓' : 'unmounted'}</div>
+        <div class="metric-value">${typeof (window as unknown as { __xxfModule?: unknown }).__xxfModule !== 'undefined' ? 'window.__xxfModule ✓' : 'unmounted'}</div>
       </div>
     </div>
     <div class="collector-grid">${cardsHtml}</div>
@@ -4457,7 +4457,7 @@ export function mountSliderLab(
       </div>
     </div>
     <div style="font-size:0.84rem;color:var(--muted);">
-      将滑块拖入黄色虚线框内，实时采集 (x, y, t) 序列并注入下一份 <code>FY token</code> 与 <code>bx-pp</code>。
+      将滑块拖入黄色虚线框内，实时采集 (x, y, t) 序列并注入下一份 <code>XXF token</code> 与 <code>xxf-bh</code>。
     </div>
     <div class="slider-track" id="slider-track">
       <div class="slider-fill" id="slider-fill"></div>
@@ -4595,13 +4595,13 @@ export function mountTokenPanel(container: HTMLElement, getSdk: () => RiskSDK): 
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
         <strong style="font-size:0.88rem;">Token 反解器（CRC32 校验 + 解密明文）</strong>
         <div class="btn-row">
-          <button id="btn-dec-fy">反解 bx-ua / FY</button>
-          <button id="btn-dec-pp">反解 bx-pp</button>
-          <button id="btn-dec-uid">反解 bx-umidtoken</button>
+          <button id="btn-dec-xxf">反解 xxf-ua / XXF</button>
+          <button id="btn-dec-bh">反解 xxf-bh</button>
+          <button id="btn-dec-uid">反解 xxf-uid</button>
           <button id="btn-dec-custom" class="primary">反解输入</button>
         </div>
       </div>
-      <textarea class="token-input" id="token-input" placeholder="粘贴任意 FY1! / PP1! / UID1. token..."></textarea>
+      <textarea class="token-input" id="token-input" placeholder="粘贴任意 XXF1! / BH1! / UID1. token..."></textarea>
       <div id="decode-status" style="margin-top:8px;"></div>
       <pre class="json-out" id="decode-output"></pre>
     </div>
@@ -4626,9 +4626,9 @@ export function mountTokenPanel(container: HTMLElement, getSdk: () => RiskSDK): 
     const sdk = getSdk();
     latestHeaders = sdk.getRiskHeaders(sceneSelect.value);
     const rows: Array<[string, string]> = [
-      ['bx-ua / FY', latestHeaders['bx-ua']],
-      ['bx-pp', latestHeaders['bx-pp']],
-      ['bx-umidtoken', latestHeaders['bx-umidtoken']]
+      ['xxf-ua / XXF', latestHeaders['xxf-ua']],
+      ['xxf-bh', latestHeaders['xxf-bh']],
+      ['xxf-uid', latestHeaders['xxf-uid']]
     ];
     outputsEl.innerHTML = rows
       .map(
@@ -4654,18 +4654,18 @@ export function mountTokenPanel(container: HTMLElement, getSdk: () => RiskSDK): 
       });
     });
 
-    runDecode(latestHeaders['bx-ua']);
+    runDecode(latestHeaders['xxf-ua']);
   };
 
   container.querySelector('#btn-gen-tokens')?.addEventListener('click', refresh);
-  container.querySelector('#btn-dec-fy')?.addEventListener('click', () => {
-    if (latestHeaders) runDecode(latestHeaders['bx-ua']);
+  container.querySelector('#btn-dec-xxf')?.addEventListener('click', () => {
+    if (latestHeaders) runDecode(latestHeaders['xxf-ua']);
   });
-  container.querySelector('#btn-dec-pp')?.addEventListener('click', () => {
-    if (latestHeaders) runDecode(latestHeaders['bx-pp']);
+  container.querySelector('#btn-dec-bh')?.addEventListener('click', () => {
+    if (latestHeaders) runDecode(latestHeaders['xxf-bh']);
   });
   container.querySelector('#btn-dec-uid')?.addEventListener('click', () => {
-    if (latestHeaders) runDecode(latestHeaders['bx-umidtoken']);
+    if (latestHeaders) runDecode(latestHeaders['xxf-uid']);
   });
   container.querySelector('#btn-dec-custom')?.addEventListener('click', () => {
     runDecode(tokenInput.value);
@@ -4690,9 +4690,9 @@ app.innerHTML = `
     <header class="lab-header">
       <div>
         <h1>XXF · Browser Fingerprinting &amp; Risk Control SDK Lab</h1>
-        <p>独立复刻 AWSC / fireyejs 风格前端风控采集体系（含实时 AudioContext 静音占流链路、11 项设备指纹、滑块轨迹与风控 Token 封包）</p>
+        <p>独立复刻 小旋风 (XXF) 风格前端风控采集体系（含实时 AudioContext 静音占流链路、11 项设备指纹、滑块轨迹与风控 Token 封包）</p>
       </div>
-      <span class="badge neutral">Zero Runtime Deps · window.__fyModule</span>
+      <span class="badge neutral">Zero Runtime Deps · window.__xxfModule</span>
     </header>
     <section id="audio-bar-slot"></section>
     <section class="split-grid">
@@ -4776,7 +4776,7 @@ git commit -m "feat: add interactive security lab demo for fingerprints, audio s
 **Interfaces:**
 - Consumes: `vite.obfuscated.config.ts`, `src/sdk/dist-entry.ts`, `dist/sdk/xxf.es.js` (for decoding verification)
 - Produces:
-  - `dist/obfuscated/fireye-clone.min.js` (heavily obfuscated standalone script mounting `window.__fyModule`, `window.getFyToken`, `window.getUidToken`, with no decoder logic)
+  - `dist/obfuscated/xxf.min.js` (heavily obfuscated standalone script mounting `window.__xxfModule`, `window.getXxfToken`, `window.getUidToken`, with no decoder logic)
   - `npm run verify:obfuscated` automated verification script
 
 - [ ] **Step 1: Create `scripts/build-obfuscated.mjs` and `scripts/verify-obfuscated.mjs`**
@@ -4789,8 +4789,8 @@ import { resolve } from 'node:path';
 import JavaScriptObfuscator from 'javascript-obfuscator';
 
 const root = process.cwd();
-const rawPath = resolve(root, 'dist/obfuscated/fireye-clone.raw.js');
-const outPath = resolve(root, 'dist/obfuscated/fireye-clone.min.js');
+const rawPath = resolve(root, 'dist/obfuscated/xxf.raw.js');
+const outPath = resolve(root, 'dist/obfuscated/xxf.min.js');
 
 console.log('[xxf] Building standalone IIFE bundle from src/sdk/dist-entry.ts...');
 execSync('npx vite build --config vite.obfuscated.config.ts', {
@@ -4835,7 +4835,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 
-const bundlePath = resolve(process.cwd(), 'dist/obfuscated/fireye-clone.min.js');
+const bundlePath = resolve(process.cwd(), 'dist/obfuscated/xxf.min.js');
 const sdkEsPath = resolve(process.cwd(), 'dist/sdk/xxf.es.js');
 
 const code = readFileSync(bundlePath, 'utf8');
@@ -4852,38 +4852,38 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', {
 
 dom.window.eval(code);
 
-const fyMod = dom.window.__fyModule;
-if (!fyMod || typeof fyMod.getFyToken !== 'function' || typeof dom.window.getUidToken !== 'function') {
-  throw new Error('Obfuscated bundle did not mount window.__fyModule / getFyToken / getUidToken');
+const xxfMod = dom.window.__xxfModule;
+if (!xxfMod || typeof xxfMod.getXxfToken !== 'function' || typeof dom.window.getUidToken !== 'function') {
+  throw new Error('Obfuscated bundle did not mount window.__xxfModule / getXxfToken / getUidToken');
 }
 
-const fyToken = fyMod.getFyToken('obf_verify');
+const xxfToken = xxfMod.getXxfToken('obf_verify');
 const uidToken = dom.window.getUidToken();
-const params = fyMod.getRiskParams('obf_verify');
+const params = xxfMod.getRiskParams('obf_verify');
 
 const { decodeToken } = await import(pathToFileURL(sdkEsPath).href);
-const decodedFy = decodeToken(fyToken);
+const decodedXxf = decodeToken(xxfToken);
 const decodedUid = decodeToken(uidToken);
-const decodedPp = decodeToken(params['bx-pp']);
+const decodedBh = decodeToken(params['xxf-bh']);
 
-if (!decodedFy.valid || decodedFy.payload?.sc !== 'obf_verify') {
-  throw new Error(`Invalid FY token from obfuscated bundle: ${JSON.stringify(decodedFy)}`);
+if (!decodedXxf.valid || decodedXxf.payload?.sc !== 'obf_verify') {
+  throw new Error(`Invalid XXF token from obfuscated bundle: ${JSON.stringify(decodedXxf)}`);
 }
 if (!decodedUid.valid || typeof decodedUid.payload?.uid !== 'string') {
   throw new Error(`Invalid UID token from obfuscated bundle: ${JSON.stringify(decodedUid)}`);
 }
-if (!decodedPp.valid) {
-  throw new Error(`Invalid PP token from obfuscated bundle: ${JSON.stringify(decodedPp)}`);
+if (!decodedBh.valid) {
+  throw new Error(`Invalid BH token from obfuscated bundle: ${JSON.stringify(decodedBh)}`);
 }
 
-await fyMod.destroy();
+await xxfMod.destroy();
 dom.window.close();
 
 console.log('[xxf] Obfuscated bundle verification PASSED:', {
   bundleBytes: code.length,
-  fyPrefix: fyToken.slice(0, 12),
+  xxfPrefix: xxfToken.slice(0, 12),
   uidPrefix: uidToken.slice(0, 12),
-  scene: decodedFy.payload.sc
+  scene: decodedXxf.payload.sc
 });
 ```
 
@@ -4897,7 +4897,7 @@ PATH="/Users/rong.zhu/.nvm/versions/node/v24.14.0/bin:$PATH" npm run build
 PATH="/Users/rong.zhu/.nvm/versions/node/v24.14.0/bin:$PATH" npm run build:obfuscated
 PATH="/Users/rong.zhu/.nvm/versions/node/v24.14.0/bin:$PATH" npm run verify:obfuscated
 ```
-Expected: Every command exits 0; `dist/sdk/xxf.es.js`, `dist/sdk/xxf.iife.js`, `dist/sdk/index.d.ts`, `dist/demo/index.html`, and `dist/obfuscated/fireye-clone.min.js` are all produced and verified.
+Expected: Every command exits 0; `dist/sdk/xxf.es.js`, `dist/sdk/xxf.iife.js`, `dist/sdk/index.d.ts`, `dist/demo/index.html`, and `dist/obfuscated/xxf.min.js` are all produced and verified.
 
 - [ ] **Step 3: Live browser verification of interactive demo**
 
@@ -4905,7 +4905,7 @@ Start Vite dev server (`npm run dev -- --port 5179`) and verify in a real browse
 1. All 11 collectors render; Canvas preview renders; Web Audio state badge shows active or suspended -> clicking/resuming renders waveform and displays `STREAM ACTIVE (UNCLOSED)`.
 2. Clicking **释放音频流 releaseAudio()** transitions `AudioContext` badge to `closed`.
 3. Dragging the slider & clicking **模拟脚本直线拖动** updates the trajectory canvas and human score.
-4. Generated `bx-ua`, `bx-pp`, `bx-umidtoken` decode with `CRC32 VALID` and zero console errors.
+4. Generated `xxf-ua`, `xxf-bh`, `xxf-uid` decode with `CRC32 VALID` and zero console errors.
 
 - [ ] **Step 4: Commit**
 

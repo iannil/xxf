@@ -9,7 +9,7 @@ export default defineConfig({
       entry: 'src/sdk/dist-entry.ts',
       name: '__XXF_BUNDLE__',
       formats: ['iife'],
-      fileName: () => 'fireye-clone.raw.js'
+      fileName: () => 'xxf.raw.js'
     }
   }
 });

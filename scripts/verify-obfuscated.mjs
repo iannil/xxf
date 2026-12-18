@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 
-const bundlePath = resolve(process.cwd(), 'dist/obfuscated/fireye-clone.min.js');
+const bundlePath = resolve(process.cwd(), 'dist/obfuscated/xxf.min.js');
 const sdkEsPath = resolve(process.cwd(), 'dist/sdk/xxf.es.js');
 
 const code = readFileSync(bundlePath, 'utf8');
@@ -18,60 +18,60 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   runScripts: 'dangerously'
 });
 
-let fyMod;
+let xxfMod;
 try {
   dom.window.eval(code);
 
-  fyMod = dom.window.__fyModule;
+  xxfMod = dom.window.__xxfModule;
   if (
-    !fyMod ||
-    typeof fyMod.getFyToken !== 'function' ||
-    typeof dom.window.getFyToken !== 'function' ||
+    !xxfMod ||
+    typeof xxfMod.getXxfToken !== 'function' ||
+    typeof dom.window.getXxfToken !== 'function' ||
     typeof dom.window.getUidToken !== 'function'
   ) {
-    throw new Error('Obfuscated bundle did not mount window.__fyModule / getFyToken / getUidToken');
+    throw new Error('Obfuscated bundle did not mount window.__xxfModule / getXxfToken / getUidToken');
   }
 
   if (
     dom.window.decodeToken !== undefined ||
     dom.window.__XXF_BUNDLE__?.decodeToken !== undefined ||
-    fyMod.decodeToken !== undefined
+    xxfMod.decodeToken !== undefined
   ) {
     throw new Error('Obfuscated bundle unexpectedly exposed decodeToken!');
   }
 
-  const fyToken = fyMod.getFyToken('obf_verify');
-  const globalFyToken = dom.window.getFyToken('obf_verify');
+  const xxfToken = xxfMod.getXxfToken('obf_verify');
+  const globalXxfToken = dom.window.getXxfToken('obf_verify');
   const uidToken = dom.window.getUidToken();
-  const params = fyMod.getRiskParams('obf_verify');
+  const params = xxfMod.getRiskParams('obf_verify');
 
   const { decodeToken } = await import(pathToFileURL(sdkEsPath).href);
-  const decodedFy = decodeToken(fyToken);
-  const decodedGlobalFy = decodeToken(globalFyToken);
+  const decodedXxf = decodeToken(xxfToken);
+  const decodedGlobalXxf = decodeToken(globalXxfToken);
   const decodedUid = decodeToken(uidToken);
-  const decodedPp = decodeToken(params['bx-pp']);
+  const decodedBh = decodeToken(params['xxf-bh']);
 
-  if (!decodedFy.valid || decodedFy.payload?.sc !== 'obf_verify') {
-    throw new Error(`Invalid FY token from obfuscated bundle: ${JSON.stringify(decodedFy)}`);
+  if (!decodedXxf.valid || decodedXxf.payload?.sc !== 'obf_verify') {
+    throw new Error(`Invalid XXF token from obfuscated bundle: ${JSON.stringify(decodedXxf)}`);
   }
-  if (!decodedGlobalFy.valid || decodedGlobalFy.payload?.sc !== 'obf_verify') {
-    throw new Error(`Invalid global FY token from obfuscated bundle: ${JSON.stringify(decodedGlobalFy)}`);
+  if (!decodedGlobalXxf.valid || decodedGlobalXxf.payload?.sc !== 'obf_verify') {
+    throw new Error(`Invalid global XXF token from obfuscated bundle: ${JSON.stringify(decodedGlobalXxf)}`);
   }
   if (!decodedUid.valid || typeof decodedUid.payload?.uid !== 'string') {
     throw new Error(`Invalid UID token from obfuscated bundle: ${JSON.stringify(decodedUid)}`);
   }
-  if (!decodedPp.valid) {
-    throw new Error(`Invalid PP token from obfuscated bundle: ${JSON.stringify(decodedPp)}`);
+  if (!decodedBh.valid) {
+    throw new Error(`Invalid BH token from obfuscated bundle: ${JSON.stringify(decodedBh)}`);
   }
 
   console.log('[xxf] Obfuscated bundle verification PASSED:', {
     bundleBytes: code.length,
-    fyPrefix: fyToken.slice(0, 12),
-    globalFyPrefix: globalFyToken.slice(0, 12),
+    xxfPrefix: xxfToken.slice(0, 12),
+    globalXxfPrefix: globalXxfToken.slice(0, 12),
     uidPrefix: uidToken.slice(0, 12),
-    scene: decodedFy.payload.sc
+    scene: decodedXxf.payload.sc
   });
 } finally {
-  await fyMod?.destroy();
+  await xxfMod?.destroy();
   dom.window.close();
 }

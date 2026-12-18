@@ -1,22 +1,22 @@
-import { SDK_VERSION, type FireyeModuleFacade, type RiskSDK } from '../types';
+import { SDK_VERSION, type RiskSDK, type XxfModuleFacade } from '../types';
 
-interface WindowWithFireye extends Window {
-  __fyModule?: FireyeModuleFacade;
-  getFyToken?: (scene?: string) => string;
+interface WindowWithXxf extends Window {
+  __xxfModule?: XxfModuleFacade;
+  getXxfToken?: (scene?: string) => string;
   getUidToken?: () => string;
 }
 
 interface MountedShortcuts {
-  getFyToken?: (scene?: string) => string;
+  getXxfToken?: (scene?: string) => string;
   getUidToken?: () => string;
 }
 
-const installedShortcuts = new WeakMap<FireyeModuleFacade, MountedShortcuts>();
+const installedShortcuts = new WeakMap<XxfModuleFacade, MountedShortcuts>();
 
-export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): FireyeModuleFacade {
-  const facade: FireyeModuleFacade = {
+export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): XxfModuleFacade {
+  const facade: XxfModuleFacade = {
     version: SDK_VERSION,
-    getFyToken: (scene?: string) => sdk.getFyToken(scene),
+    getXxfToken: (scene?: string) => sdk.getXxfToken(scene),
     getUidToken: () => sdk.getUidToken(),
     getRiskParams: (scene?: string) => sdk.getRiskHeaders(scene),
     getSnapshot: () => sdk.getSnapshot(),
@@ -26,15 +26,15 @@ export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): Fireye
   };
 
   if (typeof window !== 'undefined') {
-    const w = window as WindowWithFireye;
-    w.__fyModule = facade;
+    const w = window as WindowWithXxf;
+    w.__xxfModule = facade;
     if (mountShortcuts) {
-      const getFyTokenShortcut = (scene?: string) => sdk.getFyToken(scene);
+      const getXxfTokenShortcut = (scene?: string) => sdk.getXxfToken(scene);
       const getUidTokenShortcut = () => sdk.getUidToken();
-      w.getFyToken = getFyTokenShortcut;
+      w.getXxfToken = getXxfTokenShortcut;
       w.getUidToken = getUidTokenShortcut;
       installedShortcuts.set(facade, {
-        getFyToken: getFyTokenShortcut,
+        getXxfToken: getXxfTokenShortcut,
         getUidToken: getUidTokenShortcut
       });
     } else {
@@ -45,24 +45,24 @@ export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): Fireye
   return facade;
 }
 
-export function uninstallGlobalFacade(expectedFacade?: FireyeModuleFacade): void {
+export function uninstallGlobalFacade(expectedFacade?: XxfModuleFacade): void {
   if (typeof window === 'undefined') return;
-  const w = window as WindowWithFireye;
+  const w = window as WindowWithXxf;
   if (!expectedFacade) {
-    delete w.__fyModule;
-    delete w.getFyToken;
+    delete w.__xxfModule;
+    delete w.getXxfToken;
     delete w.getUidToken;
     return;
   }
 
-  if (w.__fyModule === expectedFacade) {
-    delete w.__fyModule;
+  if (w.__xxfModule === expectedFacade) {
+    delete w.__xxfModule;
   }
 
   const shortcuts = installedShortcuts.get(expectedFacade);
   if (shortcuts) {
-    if (shortcuts.getFyToken && w.getFyToken === shortcuts.getFyToken) {
-      delete w.getFyToken;
+    if (shortcuts.getXxfToken && w.getXxfToken === shortcuts.getXxfToken) {
+      delete w.getXxfToken;
     }
     if (shortcuts.getUidToken && w.getUidToken === shortcuts.getUidToken) {
       delete w.getUidToken;

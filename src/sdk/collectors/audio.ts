@@ -369,7 +369,7 @@ export function createRealtimeAudioCollector(
         gainNode.gain.value = 0;
       }
 
-      // Exact fireyejs realtime graph:
+      // Realtime Web Audio fingerprint graph:
       // OscillatorNode(sawtooth) -> AnalyserNode -> ScriptProcessorNode -> GainNode(0) -> destination
       oscillator.connect(analyser);
       analyser.connect(processor);
