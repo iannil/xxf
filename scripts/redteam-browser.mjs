@@ -106,7 +106,7 @@ const REDTEAM_HTML = `<!doctype html>
     #rt-scroll { position: absolute; left: 80px; top: 440px; width: 300px; height: 120px; overflow: scroll; background: #fff; }
     #rt-scroll-inner { height: 600px; }
   </style>
-  <script>window.__XXF_OPTIONS__ = { exposeSnapshotOnFacade: true };</script>
+  <script>window.__XXF_NO_AUTO_INIT__ = true; window.__XXF_OPTIONS__ = { exposeSnapshotOnFacade: true };</script>
   <script src="/obfuscated/xxf.min.js"></script>
   <script>
     window.__RT_API__ = {
@@ -130,6 +130,27 @@ const REDTEAM_HTML = `<!doctype html>
   <input id="rt-form-name" type="text" autocomplete="off" />
   <input id="rt-form-mail" type="text" autocomplete="off" />
   <div id="rt-scroll"><div id="rt-scroll-inner"></div></div>
+  <script>
+    // Controller Ruling A: explicit single-instance bootstrap replacing the bundle's
+    // auto-mount (the auto path this replaces ends with .init() — dist-entry.ts:31).
+    const rtSdk = window.__XXF_CREATE__({ profile: 'production', autoMountFacade: true, mountGlobalShortcuts: true, allowDefaultSecret: true });
+    rtSdk.init();
+    // Demo-equivalent slider wiring (src/demo/components/sliderLab.ts:76 semantics).
+    let rtSession = null;
+    document.getElementById('rt-slider-thumb').addEventListener('pointerdown', (ev) => {
+      rtSession = rtSdk.createSliderSession(292);
+      rtSession.start(ev.clientX, ev.clientY, ev.timeStamp, ev.pointerType);
+    });
+    window.addEventListener('pointermove', (ev) => {
+      if (!rtSession) return;
+      rtSession.move(ev.clientX, ev.clientY, ev.timeStamp, ev.movementX, ev.movementY);
+    });
+    window.addEventListener('pointerup', (ev) => {
+      if (!rtSession) return;
+      rtSession.end(ev.clientX, ev.clientY, ev.timeStamp);
+      rtSession = null;
+    });
+  </script>
 </body>
 </html>`;
 
@@ -413,12 +434,57 @@ SCENARIOS.push(
   }
 );
 
+async function runSliderEvasion({ browser, url }) {
+  const { context, page } = await openHarness(browser, url);
+  const cdp = await context.newCDPSession(page);
+  const t = centers().thumb;
+  await cdpMove(cdp, t.x, t.y);
+  const rng = mulberry32(fnv1a('slider-evasion'));
+  const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
+  // 31 pts (Ruling C): start+30 moves+end record 32 points ≤ downsampleTrail max,
+  // so raw dt cadence stays visible to the server-side reconstruction.
+  const pts = Array.from({ length: 31 }, (_, i) => ({
+    x: t.x + (usable * i) / 30,
+    y: t.y + (i % 2 === 0 ? -2 : 2) // linear X + alternating white-noise Y
+  }));
+  await cdpDrag(cdp, pts, () => 16); // uniform 16ms dt
+  await waitBehaviorStable(page);
+  const snap = await page.evaluate(() => window.__RT_API__.getSnapshot());
+  const challenge = 'rt-ch-slider-evasion';
+  const headers = await page.evaluate(
+    ([scene, ctx]) => window.__RT_API__.headers(scene, ctx),
+    ['checkout', { challenge, bind: 'POST:/api/checkout' }]
+  );
+  const { verifyRiskHeaders, DEFAULT_SECRET_KEY } =
+    await import(pathToFileURL(path.join(DIST, 'sdk', 'xxf.es.js')).href);
+  const seen = new Set();
+  const consumeNonce = async (nc) => (seen.has(nc) ? false : (seen.add(nc), true));
+  const res = await verifyRiskHeaders(headers, [DEFAULT_SECRET_KEY], {
+    expectedScene: 'checkout', expectedChallenge: challenge, expectedBind: 'POST:/api/checkout',
+    requireBehavior: true, maxAgeMs: 60000, consumeNonce
+  });
+  const slCodes = ((res.verdict?.codes ?? [])).map(String).filter((c) => c.startsWith('sl.'));
+  const anomalies = res.serverSliderReport?.anomalies ?? [];
+  await context.close();
+  return {
+    label: snap.verdict.label, botScore: snap.verdict.botScore, codes: snap.verdict.codes,
+    server: {
+      ok: slCodes.length >= 1 || anomalies.length >= 1,
+      slCodes, anomalies,
+      humanScore: res.serverSliderReport?.humanScore ?? null,
+      label: res.verdict?.label ?? null
+    }
+  };
+}
+
 SCENARIOS.push(
   {
     id: 'computer-use',
     spec: {
       expectedVerdict: { atLeast: 'SUSPICIOUS' },
-      // calibrated 2026-12-19
+      // calibrated 2026-12-19 (post slider-wiring): bh.low_pointer_entropy unchanged;
+      // the now-live slider session records bh.sl but yields no sl.* codes (approach
+      // history satisfies hasRecentApproach; humanScore >= 45; zero-y-jitter maps to no code).
       requiredCodes: ['bh.low_pointer_entropy'],
       softCodes: []
     },
@@ -435,6 +501,25 @@ SCENARIOS.push(
     run: runFormFiller
   }
 );
+
+SCENARIOS.push({
+  id: 'slider-evasion',
+  spec: {
+    expectedVerdict: { atLeast: 'SUSPICIOUS' },
+    // calibrated 2026-12-19 (post slider-wiring): with a live slider session, client and
+    // server deterministically report sl.no_approach — a single-teleport CDP grab leaves
+    // <2 approach-ring entries within 600ms (tracker.hasRecentApproach). sl.uniform_dt
+    // never fired and is removed per promotion rules: real 16ms dispatch jitter keeps
+    // client dtCv >= 0.08, and the 32-point recorded trail sets ignoreUniformDt on the
+    // server reconstruction (decoder.ts: trail.length >= 32). sl.synthetic_trail /
+    // sl.zero_movement never fired (humanScore >= 45; CDP movementX/Y non-zero), so
+    // softCodes is empty. server.ok=true via slCodes ['sl.no_approach'] both runs.
+    requiredCodes: ['sl.no_approach'],
+    softCodes: [],
+    serverRequired: true
+  },
+  run: runSliderEvasion
+});
 
 // ---------- 5. entrypoint ----------
 
@@ -475,6 +560,10 @@ export async function main() {
     for (const sc of SCENARIOS) {
       const observed = await sc.run({ browser, url });
       const verdict = checkScenario(sc.spec, observed);
+      if (sc.spec.serverRequired && observed.server?.ok !== true) {
+        verdict.pass = false;
+        verdict.failures.push(`server: no sl.* code or anomaly reproduced from live trail (${JSON.stringify(observed.server)})`);
+      }
       // sanctioned deviation from the brief (controller Ruling 3): Node's console.log
       // lacks printf width flags, so the format string uses plain %s/%j separators.
       console.log('[xxf-redteam] scenario=%s label=%s score=%s pass=%s codes=%j soft=%j',
