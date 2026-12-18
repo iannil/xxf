@@ -10,7 +10,7 @@ English | [简体中文](./README.zh-CN.md)
 [![Version: v1.1.0](https://img.shields.io/badge/version-v1.1.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![Browser Gzip: 18.8 kB](https://img.shields.io/badge/browser%20gzip-18.8%20kB-0284c7?style=flat-square)](#verified-benchmarks)
-[![Tests: 108 Passing](https://img.shields.io/badge/tests-108%20passing-22c55e?style=flat-square)](#verified-benchmarks)
+[![Tests: 120 Passing](https://img.shields.io/badge/tests-120%20passing-22c55e?style=flat-square)](#verified-benchmarks)
 
 ![XXF v1.1 Risk Lab catching a white-noise slider bot and verifying signed risk headers](./assets/demo-preview.png)
 
@@ -126,13 +126,13 @@ flowchart LR
 
 ## Verified Benchmarks
 
-Self-reported measurements on **2026-12-18** (Node 24 / Apple Silicon & GitHub Actions `ubuntu-latest` CI):
+Self-reported measurements on **2026-12-19** (Node 24 / Apple Silicon & GitHub Actions `ubuntu-latest` CI):
 
 | Metric | Result | Reproducible Command |
 |---|---|---|
 | **Clean full build** (`sdk` + `demo` + `obfuscated`) | `~30 ms` | `npm run build:all -- --clean` |
 | **Bundle size (gzip)** | `18.8 kB` browser ESM · `22.6 kB` full IIFE · `23.7 kB` obfuscated | `npm run build:all` |
-| **Unit, PBT, 500-drag fuzz & invariants** | `14` files / `108` passing (Node 20, 22, 24) | `npm test` |
+| **Unit, PBT, 500-drag fuzz & invariants** | `15` files / `120` passing (Node 20, 22, 24) | `npm test` |
 | **Adversarial TPR / FPR matrix** | `0.0% FPR` (`0/7` benign) · `100.0% TPR` (`8/8` attacks) | `npm run bench:detection` |
 | **Real red-team matrix (live Playwright/CDP)** | 6 attack scenarios flagged · humanized-bezier control: `0` behavioral codes | `npm run redteam:browsers` |
 | **Cross-browser E2E** (desktop + mobile touch) | `21/21` checks on Chromium, Firefox & WebKit (`0` hover false positives) | `npm run e2e:browsers` |

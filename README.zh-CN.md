@@ -10,7 +10,7 @@
 [![Version: v1.1.0](https://img.shields.io/badge/version-v1.1.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![Browser Gzip: 18.8 kB](https://img.shields.io/badge/browser%20gzip-18.8%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
-[![Tests: 108 Passing](https://img.shields.io/badge/tests-108%20passing-22c55e?style=flat-square)](#实测基准与验证门禁)
+[![Tests: 120 Passing](https://img.shields.io/badge/tests-120%20passing-22c55e?style=flat-square)](#实测基准与验证门禁)
 
 ![小旋风 XXF v1.1 风控实验室识别加噪滑块脚本并完成联合验签](./assets/demo-preview-zh.png)
 
@@ -126,13 +126,13 @@ flowchart LR
 
 ## 实测基准与验证门禁
 
-以下数据自测于 **2026-12-18**（Node 24 / Apple Silicon 及 GitHub Actions `ubuntu-latest` CI）：
+以下数据自测于 **2026-12-19**（Node 24 / Apple Silicon 及 GitHub Actions `ubuntu-latest` CI）：
 
 | 指标 | 实测结果 | 复现命令 |
 |---|---|---|
 | **全量冷构建耗时**（`sdk` + `demo` + `obfuscated`） | `~30 ms` | `npm run build:all -- --clean` |
 | **产物体积（gzip）** | 浏览器按需 `18.8 kB` · 全量 IIFE `22.6 kB` · 混淆包 `23.7 kB` | `npm run build:all` |
-| **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `14` 文件 / `108` 用例全通过（Node 20 / 22 / 24） | `npm test` |
+| **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `15` 文件 / `120` 用例全通过（Node 20 / 22 / 24） | `npm test` |
 | **红蓝对抗 TPR / FPR 矩阵** | `0.0% FPR`（`0/7` 真人）· `100.0% TPR`（`8/8` 攻击） | `npm run bench:detection` |
 | **真实红队矩阵（实时 Playwright/CDP）** | 6 个攻击场景全部命中 · humanized-bezier 对照组 `0` 行为码 | `npm run redteam:browsers` |
 | **跨内核真机 E2E**（桌面 + 移动端触控） | Chromium / Firefox / WebKit 均 `21/21` 通过（触控误罚 `0`） | `npm run e2e:browsers` |

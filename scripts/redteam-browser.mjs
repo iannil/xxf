@@ -447,8 +447,9 @@ async function runSliderEvasion({ browser, url }) {
   await cdpMove(cdp, t.x, t.y);
   const rng = mulberry32(fnv1a('slider-evasion'));
   const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
-  // 31 pts (Ruling C): start+30 moves+end record 32 points ≤ downsampleTrail max,
-  // so raw dt cadence stays visible to the server-side reconstruction.
+  // 31 pts (Ruling C): start + 30 moves + end record 32 points; at trail.length >= 32
+  // the server marks the trail downsampled (decoder.ts: trail.length >= 32) and skips
+  // its uniform-dt check, so client-side dtCv is the only uniform-dt evidence here.
   const pts = Array.from({ length: 31 }, (_, i) => ({
     x: t.x + (usable * i) / 30,
     y: t.y + (i % 2 === 0 ? -2 : 2) // linear X + alternating white-noise Y
@@ -697,14 +698,20 @@ export async function main() {
         verdict.pass = false;
         verdict.failures.push(`server: no sl.* code or anomaly reproduced from live trail (${JSON.stringify(observed.server)})`);
       }
+      // A degraded CI environment must not pass scenarios on partial collector data;
+      // local runs settle in ~254ms, so this cannot false-positive in practice.
+      if (observed?.settleTimeout === true) {
+        verdict.pass = false;
+        verdict.failures.push('settleTimeout: collectors did not settle within 10s — evidence may be partial');
+      }
       if (!verdict.pass) allPass = false;
       rows.push({ scenario: sc.id, label: observed?.label ?? 'ERROR', score: observed?.botScore ?? '-', pass: verdict.pass, codes: observed?.codes ?? [] });
       report.scenarios.push({ id: sc.id, spec: sc.spec, observed, verdict, error });
       // sanctioned deviation from the brief (controller Ruling 3, carried from Task 6):
       // Node's console.log lacks printf width flags (a verbatim `%-16s` prints literally),
       // so the format string uses plain %s/%j separators — same fields, same order.
-      console.log('[xxf-redteam] scenario=%s label=%s score=%s server=%s verdict=%s',
-        sc.id, observed?.label ?? 'ERROR', observed?.botScore ?? '-', sc.spec.serverRequired ? (observed?.server?.ok ? 'ok' : 'FAIL') : '-', verdict.pass ? 'PASS' : 'FAIL');
+      console.log('[xxf-redteam] scenario=%s label=%s score=%s server=%s verdict=%s codes=%j',
+        sc.id, observed?.label ?? 'ERROR', observed?.botScore ?? '-', sc.spec.serverRequired ? (observed?.server?.ok ? 'ok' : 'FAIL') : '-', verdict.pass ? 'PASS' : 'FAIL', observed?.codes ?? []);
       if (!verdict.pass) console.log('  expected=%j observed codes=%j failures=%j', sc.spec, observed?.codes ?? [], verdict.failures);
     }
 
