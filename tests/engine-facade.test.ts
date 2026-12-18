@@ -120,4 +120,99 @@ describe('RiskEngine + fireyejs facade', () => {
     expect(tok.startsWith('FY1!')).toBe(true);
     await w.__fyModule!.destroy();
   });
+
+  it('persists uid only after stable collectors settle and reuses it in subsequent SDK instances', async () => {
+    const sdk1 = createRiskSDK({ appKey: 'persist-app-1', persistUid: true, asyncTimeoutMs: 200 });
+    const seenDuringInit: Array<{ persistedUid: string | null; allStableSettled: boolean }> = [];
+    const stableIds = ['navigator', 'screen', 'canvas', 'webgl', 'fonts', 'mediaCodecs', 'audio'] as const;
+
+    const unsub = sdk1.subscribe((snap) => {
+      const allStableSettled = stableIds.every((id) => snap.collectors[id].status !== 'pending');
+      seenDuringInit.push({ persistedUid: snap.persistedUid, allStableSettled });
+    });
+
+    sdk1.init();
+    // Immediately after synchronous init(), stable collectors have not settled yet
+    expect(localStorage.getItem('__xxf_umid_v1')).toBeNull();
+
+    const settled = await sdk1.ready(500);
+    unsub();
+
+    expect(settled.persistedUid).toBe(settled.uid);
+    expect(localStorage.getItem('__xxf_umid_v1')).toBe(settled.uid);
+    // No subscriber notification should observe a non-null persistedUid before all stable collectors settled
+    for (const entry of seenDuringInit) {
+      if (entry.persistedUid !== null) {
+        expect(entry.allStableSettled).toBe(true);
+        expect(entry.persistedUid).toBe(settled.uid);
+      }
+    }
+
+    await sdk1.destroy();
+
+    const sdk2 = createRiskSDK({ appKey: 'persist-app-2', persistUid: true, asyncTimeoutMs: 200 });
+    expect(sdk2.getSnapshot().persistedUid).toBe(settled.uid);
+    const settled2 = await sdk2.ready(500);
+    expect(settled2.persistedUid).toBe(settled.uid);
+    await sdk2.destroy();
+  });
+
+  it('ignores stale in-flight collector callbacks after destroy() and resets collectors on re-init()', async () => {
+    const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+    let resolveDevices!: (devices: MediaDeviceInfo[]) => void;
+    let callCount = 0;
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        enumerateDevices: () => {
+          callCount += 1;
+          if (callCount === 1) {
+            return new Promise<MediaDeviceInfo[]>((resolve) => {
+              resolveDevices = resolve;
+            });
+          }
+          return Promise.resolve([]);
+        }
+      }
+    });
+
+    try {
+      const sdk = createRiskSDK({ appKey: 'epoch-app', asyncTimeoutMs: 500, autoMountFacade: false });
+      const postDestroyNotifications: boolean[] = [];
+
+      sdk.init();
+      // Destroy while mediaDevices is still in-flight
+      await sdk.destroy();
+      expect(sdk.getSnapshot().initialized).toBe(false);
+      expect(sdk.getSnapshot().collectors.mediaDevices.status).toBe('pending');
+
+      const unsub = sdk.subscribe((snap) => {
+        postDestroyNotifications.push(snap.initialized);
+      });
+
+      // Resolve stale in-flight collector after destroy()
+      resolveDevices([
+        { deviceId: 'd1', groupId: 'g1', kind: 'audioinput', label: 'mic', toJSON: () => ({}) }
+      ]);
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(postDestroyNotifications).toHaveLength(0);
+      expect(sdk.getSnapshot().collectors.mediaDevices.status).toBe('pending');
+      unsub();
+
+      // Re-init after destroy() starts a new epoch with clean collectors and settles normally
+      const reinitSnap = await sdk.ready(500);
+      expect(reinitSnap.initialized).toBe(true);
+      expect(reinitSnap.collectors.mediaDevices.status).toBe('ok');
+      expect((reinitSnap.collectors.mediaDevices.value as { total: number }).total).toBe(0);
+      await sdk.destroy();
+    } finally {
+      if (originalMediaDevices) {
+        Object.defineProperty(navigator, 'mediaDevices', originalMediaDevices);
+      } else {
+        delete (navigator as unknown as { mediaDevices?: unknown }).mediaDevices;
+      }
+    }
+  });
 });

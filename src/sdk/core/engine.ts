@@ -89,12 +89,13 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
   const persistUid = options.persistUid ?? true;
   const asyncTimeoutMs = options.asyncTimeoutMs ?? 1500;
 
-  const collectors = createInitialCollectors();
+  let collectors = createInitialCollectors();
   const tracker = createBehaviorTracker();
   const listeners = new Set<(snapshot: RiskSnapshot) => void>();
 
   let audioController: AudioCollectorController | null = null;
   let initialized = false;
+  let epoch = 0;
   let lastSlider: SliderReport | null = null;
   let readyPromise: Promise<RiskSnapshot> | null = null;
   let persistedUid: string | null = persistUid ? readPersistedUid() : null;
@@ -116,7 +117,8 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
 
   const buildSnapshot = (): RiskSnapshot => {
     const uid = computeUid();
-    if (persistUid && initialized && collectors.navigator.status === 'ok') {
+    const stableSettled = STABLE_UID_COLLECTORS.every((id) => collectors[id].status !== 'pending');
+    if (persistUid && initialized && stableSettled) {
       if (!persistedUid) {
         writePersistedUid(uid);
         persistedUid = readPersistedUid() ?? uid;
@@ -152,7 +154,8 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     }
   };
 
-  const updateCollector = (result: CollectorResult) => {
+  const updateCollector = (result: CollectorResult, expectedEpoch: number) => {
+    if (expectedEpoch !== epoch || !initialized) return;
     collectors[result.id] = result;
     notify();
   };
@@ -257,6 +260,10 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
   const sdk: RiskSDK = {
     init() {
       if (initialized) return sdk;
+      epoch += 1;
+      const currentEpoch = epoch;
+      collectors = createInitialCollectors();
+      persistedUid = persistUid ? readPersistedUid() : null;
       initialized = true;
       tracker.start();
 
@@ -264,25 +271,25 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
         installGlobalFacade(sdk, mountGlobalShortcuts);
       }
 
+      const onCollectorDone = (res: CollectorResult) => updateCollector(res, currentEpoch);
+
       const syncTasks: Array<Promise<void>> = [
-        runCollector('navigator', collectNavigator, asyncTimeoutMs).then(updateCollector),
-        runCollector('screen', collectScreen, asyncTimeoutMs).then(updateCollector),
-        runCollector('canvas', collectCanvas, asyncTimeoutMs).then(updateCollector),
-        runCollector('webgl', collectWebGL, asyncTimeoutMs).then(updateCollector),
-        runCollector('fonts', collectFonts, asyncTimeoutMs).then(updateCollector),
-        runCollector('plugins', collectPlugins, asyncTimeoutMs).then(updateCollector),
-        runCollector('mediaCodecs', collectMediaCodecs, asyncTimeoutMs).then(updateCollector),
-        runCollector('automation', collectAutomation, asyncTimeoutMs).then(updateCollector)
+        runCollector('navigator', collectNavigator, asyncTimeoutMs).then(onCollectorDone),
+        runCollector('screen', collectScreen, asyncTimeoutMs).then(onCollectorDone),
+        runCollector('canvas', collectCanvas, asyncTimeoutMs).then(onCollectorDone),
+        runCollector('webgl', collectWebGL, asyncTimeoutMs).then(onCollectorDone),
+        runCollector('fonts', collectFonts, asyncTimeoutMs).then(onCollectorDone),
+        runCollector('plugins', collectPlugins, asyncTimeoutMs).then(onCollectorDone),
+        runCollector('mediaCodecs', collectMediaCodecs, asyncTimeoutMs).then(onCollectorDone),
+        runCollector('automation', collectAutomation, asyncTimeoutMs).then(onCollectorDone)
       ];
 
       const asyncTasks: Array<Promise<void>> = [
-        runCollector('webrtc', () => collectWebRTC(options.webrtc?.iceServers), asyncTimeoutMs).then(updateCollector),
-        runCollector('mediaDevices', collectMediaDevices, asyncTimeoutMs).then(updateCollector)
+        runCollector('webrtc', () => collectWebRTC(options.webrtc?.iceServers), asyncTimeoutMs).then(onCollectorDone),
+        runCollector('mediaDevices', collectMediaDevices, asyncTimeoutMs).then(onCollectorDone)
       ];
 
-      audioController = createRealtimeAudioCollector(options.audio, (res) => {
-        updateCollector(res);
-      });
+      audioController = createRealtimeAudioCollector(options.audio, onCollectorDone);
       asyncTasks.push(audioController.start().then(() => undefined));
 
       readyPromise = Promise.all([...syncTasks, ...asyncTasks]).then(() => buildSnapshot());
@@ -292,10 +299,19 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     async ready(timeoutMs = asyncTimeoutMs + 500): Promise<RiskSnapshot> {
       if (!initialized) sdk.init();
       if (!readyPromise) return buildSnapshot();
-      await Promise.race([
-        readyPromise,
-        new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))
-      ]);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          readyPromise,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, timeoutMs);
+          })
+        ]);
+      } finally {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+      }
       return buildSnapshot();
     },
 
@@ -332,6 +348,9 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     },
 
     async destroy() {
+      epoch += 1;
+      initialized = false;
+      readyPromise = null;
       tracker.stop();
       if (audioController) {
         await audioController.release();
@@ -340,7 +359,6 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       if (autoMountFacade) {
         uninstallGlobalFacade();
       }
-      initialized = false;
       notify();
       listeners.clear();
     }
