@@ -1,7 +1,7 @@
 import type { SliderPoint, SliderReport, SliderSession } from '../types';
 import { clamp, round, stddev } from '../core/utils';
 
-export interface SliderAnalysisContext { approachedBeforeDrag?: boolean; }
+export interface SliderAnalysisContext { approachedBeforeDrag?: boolean; ignoreUniformDt?: boolean; }
 
 function downsampleTrail(pts: SliderPoint[], max = 32): Array<[number, number, number]> {
   if (!pts.length) return [];
@@ -23,7 +23,7 @@ export function analyzeSliderTrajectory(
     return {
       pointCount: points.length, durationMs: 0, distanceX: 0, targetDistance, completed: false,
       avgSpeedPxPerMs: 0, maxSpeedPxPerMs: 0, accelerationJitter: 0, yDeviationStd: 0, linearity: 1,
-      overshootPx: 0, dtCv: 0, zeroMovementRatio: 0, approachedBeforeDrag,
+      overshootPx: 0, dtCv: 0, zeroMovementRatio: 0, xSpeedCv: 0, ySignFlipRatio: 0, approachedBeforeDrag,
       anomalies: ['insufficient-points'], humanScore: 0, compactTrail: downsampleTrail(points), points: [...points]
     };
   }
@@ -38,19 +38,27 @@ export function analyzeSliderTrajectory(
   const activeCount = endIdx - startIdx + 1;
   const durationMs = Math.max(1, Math.round(last.t - first.t));
   const distanceX = round(last.x - first.x, 2);
-  const speeds: number[] = [], accels: number[] = [], dts: number[] = [], yOffsets: number[] = [];
+  const speeds: number[] = [], xSpeeds: number[] = [], accels: number[] = [], dts: number[] = [], yOffsets: number[] = [];
   let pathLen = 0, maxX = first.x, mvChecked = 0, zeroMv = 0;
+  let prevDySign = 0, dySignChecks = 0, dySignFlips = 0;
 
   for (let i = startIdx; i <= endIdx; i++) {
     const p = points[i];
     yOffsets.push(p.y - first.y);
     if (p.x > maxX) maxX = p.x;
     if (i === startIdx) continue;
-    const prev = points[i - 1], dt = Math.max(1, p.t - prev.t), seg = Math.hypot(p.x - prev.x, p.y - prev.y);
+    const prev = points[i - 1], dt = Math.max(1, p.t - prev.t), dx = p.x - prev.x, dy = p.y - prev.y;
+    const seg = Math.hypot(dx, dy);
     pathLen += seg;
     dts.push(dt);
     const sp = seg / dt;
     speeds.push(sp);
+    if (Math.abs(dx) > 0.2) xSpeeds.push(Math.abs(dx) / dt);
+    if (Math.abs(dy) > 0.05) {
+      const sign = dy > 0 ? 1 : -1;
+      if (prevDySign !== 0) { dySignChecks += 1; if (sign !== prevDySign) dySignFlips += 1; }
+      prevDySign = sign;
+    }
     if (speeds.length >= 2) accels.push((sp - speeds[speeds.length - 2]) / dt);
     if (seg > 1 && typeof p.mx === 'number' && typeof p.my === 'number') {
       mvChecked += 1;
@@ -65,6 +73,9 @@ export function analyzeSliderTrajectory(
   const overshootPx = round(Math.max(0, maxX - last.x), 2);
   const meanDt = dts.length ? dts.reduce((a, b) => a + b, 0) / dts.length : 0;
   const dtCv = meanDt > 0 ? round(stddev(dts) / meanDt, 4) : 0;
+  const meanXSp = xSpeeds.length ? xSpeeds.reduce((a, b) => a + b, 0) / xSpeeds.length : 0;
+  const xSpeedCv = meanXSp > 0 ? round(stddev(xSpeeds) / meanXSp, 4) : 0;
+  const ySignFlipRatio = dySignChecks >= 6 ? round(dySignFlips / dySignChecks, 3) : 0;
   const zeroMovementRatio = mvChecked >= 6 ? round(zeroMv / mvChecked, 3) : 0;
   const speedStd = stddev(speeds), anomalies: string[] = [];
 
@@ -80,17 +91,41 @@ export function analyzeSliderTrajectory(
   else if (yDeviationStd > 0 && yDeviationStd < 0.4) score += 8;
   else if (yDeviationStd === 0 && activeCount >= 6) anomalies.push('zero-y-jitter');
 
-  if (dts.length >= 8 && dtCv < 0.08) { score -= 26; anomalies.push('uniform-dt-cadence'); }
+  if (!context.ignoreUniformDt && dts.length >= 8 && dtCv < 0.08) { score -= 26; anomalies.push('uniform-dt-cadence'); }
   if (mvChecked >= 6 && zeroMovementRatio >= 0.8) { score -= 24; anomalies.push('zero-movement-delta'); }
   if (!approachedBeforeDrag) { score -= 20; anomalies.push('no-approach-before-drag'); }
+  // Catch near-constant linear-X drags with high-frequency alternating synthetic Y white noise
+  if (activeCount >= 12 && xSpeeds.length >= 10 && xSpeedCv < 0.12 && ySignFlipRatio >= 0.65) {
+    score = Math.min(score - 26, 38);
+    anomalies.push('synthetic-y-noise');
+  }
   if (yDeviationStd === 0 && speedStd < 0.02) { score = Math.min(score, 32); anomalies.push('robotic-linear'); }
 
   return {
     pointCount: points.length, durationMs, distanceX, targetDistance, completed: Math.abs(distanceX - targetDistance) <= tolerancePx,
     avgSpeedPxPerMs: round(Math.abs(distanceX) / effectiveDur, 4), maxSpeedPxPerMs: round(Math.max(...speeds, 0), 4),
-    accelerationJitter, yDeviationStd, linearity, overshootPx, dtCv, zeroMovementRatio, approachedBeforeDrag, anomalies,
+    accelerationJitter, yDeviationStd, linearity, overshootPx, dtCv, zeroMovementRatio, xSpeedCv, ySignFlipRatio, approachedBeforeDrag, anomalies,
     humanScore: clamp(Math.round(score), 0, 100), compactTrail: downsampleTrail(points), points: [...points]
   };
+}
+
+export function reconstructSliderFromCompactTrail(
+  compactTrail: ReadonlyArray<readonly [number, number, number]>,
+  targetDistance: number,
+  tolerancePx = 8,
+  context: SliderAnalysisContext = {}
+): SliderReport {
+  let x = 0, y = 0, t = 0;
+  const pts: SliderPoint[] = [];
+  for (let i = 0; i < compactTrail.length; i++) {
+    const step = compactTrail[i];
+    if (!Array.isArray(step) || step.length < 3) continue;
+    const dx = Number(step[0]), dy = Number(step[1]), dt = Number(step[2]);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dt)) continue;
+    if (i > 0) { x += dx; y += dy; t += Math.max(0, dt); }
+    pts.push({ x, y, t });
+  }
+  return analyzeSliderTrajectory(pts, targetDistance, tolerancePx, context);
 }
 
 export function createSliderSession(

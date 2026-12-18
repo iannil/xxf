@@ -8,15 +8,15 @@ import {
   encodeToken,
   streamCipher
 } from '../src/sdk/crypto/codec';
-import { decodeToken } from '../src/sdk/crypto/decoder';
+import { decodeToken, verifyRiskHeaders } from '../src/sdk/crypto/decoder';
 import { runCollector, stableStringify } from '../src/sdk/core/collector';
 import { analyzeSliderTrajectory } from '../src/sdk/behavior/slider';
 import { createBehaviorTracker } from '../src/sdk/behavior/tracker';
-import { createRiskSDK, uninstallGlobalFacade } from '../src/sdk';
+import { createRiskSDK, DEFAULT_RISK_WEIGHTS, evaluateRisk, uninstallGlobalFacade } from '../src/sdk';
 import { createRealtimeAudioCollector } from '../src/sdk/collectors/audio';
 import { collectAutomation } from '../src/sdk/collectors/automation';
 import type { AutomationFingerprint } from '../src/sdk/collectors/automation';
-import type { SliderPoint, TokenKind } from '../src/sdk/types';
+import type { RiskReasonCode, SliderPoint, TokenKind } from '../src/sdk/types';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -486,6 +486,66 @@ describe('Formal Invariants — PROVED Properties (Including All Remediated Secu
     expect(res2.status).toBe('ok');
     expect(res2.value?.state).toBe('running');
     await ctrl.release();
+  });
+
+  it('INV-36 & INV-37 (PROVED): Keyring rotation & context binding fail closed before nonce consumption, and RiskPolicy weights/disables are monotone', async () => {
+    forAll(
+      arb.record({
+        scene: arb.string(1, 12, 'abcdefghijklmnopqrstuvwxyz_-'),
+        otherScene: arb.string(1, 12, '0123456789'),
+        app: arb.string(1, 12, 'abcdefghijklmnopqrstuvwxyz'),
+        challenge: arb.string(4, 16, 'abcdef0123456789'),
+        keyA: arb.string(8, 24, 'abcdefghij0123456789'),
+        keyB: arb.string(8, 24, 'klmnopqrst0123456789')
+      }),
+      ({ scene, otherScene, app, challenge, keyA, keyB }) => {
+        const tok = encodeToken('XXF', {
+          v: 1, app, sc: scene, ts: 50000, nc: '0123456789abcdef0123456789abcdef', kid: 'kA', ch: challenge
+        }, keyA);
+        const seen = new Set<string>();
+        const consume = (nc: string) => (seen.has(nc) ? false : (seen.add(nc), true));
+
+        // Mismatched scene or challenge MUST fail before consuming nonce
+        expect(decodeToken(tok, { kB: keyB, kA: keyA }, { expectedScene: otherScene, consumeNonce: consume }).valid).toBe(false);
+        expect(decodeToken(tok, { kB: keyB, kA: keyA }, { expectedChallenge: challenge + 'x', consumeNonce: consume }).valid).toBe(false);
+        expect(seen.size).toBe(0);
+
+        // Matching context succeeds under rotated keyring and consumes nonce once
+        const ok = decodeToken(tok, { kB: keyB, kA: keyA }, {
+          expectedKind: 'XXF', expectedScene: scene, expectedAppKey: app, expectedChallenge: challenge,
+          maxAgeMs: 5000, nowMs: 52000, consumeNonce: consume
+        });
+        expect(ok.valid).toBe(true);
+        expect(ok.keyId).toBe('kA');
+        expect(seen.size).toBe(1);
+      },
+      { runs: 60 }
+    );
+
+    // Policy monotonicity: disabling any subset of reason codes never raises botScore; codes & reasons stay 1-to-1
+    const allCodes = Object.keys(DEFAULT_RISK_WEIGHTS) as RiskReasonCode[];
+    forAll(
+      arb.record({
+        subset: arb.array(arb.oneOf(allCodes), 1, 6),
+        disableOne: arb.oneOf(allCodes)
+      }),
+      ({ subset, disableOne }) => {
+        const full = evaluateRisk({ presetCodes: subset });
+        const reduced = evaluateRisk({ presetCodes: subset }, { disabledCodes: [disableOne] });
+        expect(full.codes.length).toBe(full.reasons.length);
+        expect(reduced.codes.length).toBe(reduced.reasons.length);
+        expect(reduced.botScore).toBeLessThanOrEqual(full.botScore);
+        expect(full.botScore).toBeGreaterThanOrEqual(0);
+        expect(full.botScore).toBeLessThanOrEqual(100);
+      },
+      { runs: 80 }
+    );
+
+    // Header smuggling invariant: mismatched xxf-token vs xxf-ua always fails verifyRiskHeaders
+    const t1 = encodeToken('XXF', { v: 1, app: 'a', sc: 's', ts: Date.now(), nc: '1'.repeat(32), uid: '2'.repeat(32), au: 'ok', am: 0, bs: 0, vl: 'HUMAN', br: [], fp: {}, st: {}, bh: {}, sl: null }, 'k');
+    const t2 = encodeToken('XXF', { v: 1, app: 'a', sc: 's', ts: Date.now(), nc: '3'.repeat(32), uid: '2'.repeat(32), au: 'ok', am: 0, bs: 0, vl: 'HUMAN', br: [], fp: {}, st: {}, bh: {}, sl: null }, 'k');
+    const smug = await verifyRiskHeaders({ 'xxf-ua': t1, 'xxf-token': t2 }, 'k');
+    expect(smug.valid).toBe(false);
   });
 });
 

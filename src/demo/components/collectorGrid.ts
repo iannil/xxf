@@ -1,5 +1,7 @@
 import { ALL_COLLECTOR_IDS, type AudioCollectorValue, type RiskSnapshot } from '../../sdk';
 import type { CanvasFingerprint } from '../../sdk/collectors/canvas';
+import type { FontsFingerprint } from '../../sdk/collectors/fonts';
+import type { WebGLFingerprint } from '../../sdk/collectors/webgl';
 import { DICT, type Copy } from '../i18n';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -23,10 +25,14 @@ export function renderCollectorGrid(container: HTMLElement, snapshot: RiskSnapsh
   const cards = ALL_COLLECTOR_IDS.map((id) => {
     const res = snapshot.collectors[id];
     const visual = id === 'canvas' && res.status === 'ok' && res.value && /^data:image\//.test((res.value as CanvasFingerprint).dataUrl)
-      ? `<img class="canvas-preview" src="${esc((res.value as CanvasFingerprint).dataUrl)}" alt="Canvas fingerprint preview" />`
+      ? `<img class="canvas-preview" src="${esc((res.value as CanvasFingerprint).dataUrl)}" alt="Canvas fingerprint preview" /><div class="collector-meta"><span>farbling=${(res.value as CanvasFingerprint).noisePoisoned ? 'yes' : 'no'}</span></div>`
       : id === 'audio' && res.value
-        ? `<canvas class="wave-canvas" data-audio-wave="1" width="320" height="72"></canvas><div class="collector-meta"><span>rate=${(res.value as AudioCollectorValue).sampleRate ?? '-'}Hz</span><span>sum=${(res.value as AudioCollectorValue).sampleSum ?? '-'}</span><span>rms=${(res.value as AudioCollectorValue).rms ?? '-'}</span></div>`
-        : '';
+        ? `<canvas class="wave-canvas" data-audio-wave="1" width="320" height="72"></canvas><div class="collector-meta"><span>rate=${(res.value as AudioCollectorValue).sampleRate ?? '-'}Hz</span><span>sum=${(res.value as AudioCollectorValue).sampleSum ?? '-'}</span><span>rms=${(res.value as AudioCollectorValue).rms ?? '-'}</span><span>comp=${(res.value as AudioCollectorValue).compressorUsed ? 'on' : 'off'}</span></div>`
+        : id === 'webgl' && res.status === 'ok' && res.value
+          ? `<div class="collector-meta"><span>${esc((res.value as WebGLFingerprint).unmaskedRenderer || (res.value as WebGLFingerprint).renderer || '-')}</span>${(res.value as WebGLFingerprint).isSoftwareRenderer ? '<span class="badge warn">SW</span>' : ''}</div>`
+          : id === 'fonts' && res.status === 'ok' && res.value
+            ? `<div class="collector-meta"><span>method=${esc((res.value as FontsFingerprint).method)}</span><span>detected=${(res.value as FontsFingerprint).detectedCount}/${(res.value as FontsFingerprint).testedCount}</span></div>`
+            : '';
     const displayVal = id === 'canvas' && res.value ? { ...(res.value as Record<string, unknown>), dataUrl: '<omitted>' } : res.value;
     return `<div class="collector-card">
       <div class="collector-head"><span class="collector-name">${id}</span><span class="badge ${badgeCls(res.status)}">${esc(res.status)}</span></div>
@@ -40,7 +46,7 @@ export function renderCollectorGrid(container: HTMLElement, snapshot: RiskSnapsh
   const hasFacade = typeof (window as unknown as { __xxfModule?: unknown }).__xxfModule !== 'undefined';
   const metrics = [
     [t.mUid, snapshot.uid], [t.mHash, snapshot.compositeHash],
-    [t.mBehavior, `moves=${b.pointerMoves} clicks=${b.clicks} trusted=${Math.round(b.trustedRatio * 100)}%`],
+    [t.mBehavior, `moves=${b.pointerMoves} clicks=${b.clicks} keys=${b.keyPresses} trusted=${Math.round(b.trustedRatio * 100)}%`],
     [t.mFacade, `window.__xxfModule · ${hasFacade ? t.mounted : t.unmounted}`]
   ].map(([k, v]) => `<div class="metric-box"><div class="metric-label">${esc(k)}</div><div class="metric-value">${esc(v)}</div></div>`).join('');
 

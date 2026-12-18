@@ -279,22 +279,17 @@ function rewriteRelativeSpecifiers(code, srcDir) {
 
 function generateCtsEntry(indexDts) {
   const out = [];
-  for (const rawLine of indexDts.split('\n')) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    if (line.startsWith('export type ')) {
-      out.push(line);
-      continue;
-    }
-    const m = /^export\s+\{([^}]+)\}\s+from\s+(['"][^'"]+['"]);?$/.exec(line);
-    if (m) {
-      const mod = m[2];
-      for (const spec of m[1].split(',').map((s) => s.trim()).filter(Boolean)) {
-        const alias = /^(\w+)\s+as\s+(\w+)$/.exec(spec);
-        const orig = alias ? alias[1] : spec;
-        const exp = alias ? alias[2] : spec;
-        out.push(`export declare const ${exp}: typeof import(${mod}).${orig};`);
-      }
+  const typeRe = /^export\s+type\s+[^\n]+/gm;
+  let m;
+  while ((m = typeRe.exec(indexDts)) !== null) out.push(m[0].trim());
+  const valRe = /export\s+\{([^}]+)\}\s+from\s+(['"][^'"]+['"]);?/g;
+  while ((m = valRe.exec(indexDts)) !== null) {
+    const mod = m[2];
+    for (const spec of m[1].split(',').map((s) => s.trim()).filter(Boolean)) {
+      const alias = /^(\w+)\s+as\s+(\w+)$/.exec(spec);
+      const orig = alias ? alias[1] : spec;
+      const exp = alias ? alias[2] : spec;
+      out.push(`export declare const ${exp}: typeof import(${mod}).${orig};`);
     }
   }
   return out.join('\n') + '\n';
@@ -346,6 +341,19 @@ const REGEX_PRECEDING_KEYWORDS = new Set([
   'return', 'case', 'throw', 'typeof', 'void', 'delete', 'in', 'of', 'new', 'instanceof', 'else', 'do', 'yield', 'await'
 ]);
 const REGEX_PRECEDING_PUNCT = new Set('=([,;:?!&|^~+-*%<>{}');
+const SENSITIVE_PROPS = new Set([
+  'webdriver', 'webdriverOwnProperty', 'cdpRuntimeDetected', 'headlessUa', 'automationGlobals',
+  'nativeToStringTampered', 'coarsePerformanceClock', 'chromeRuntimeMissing', 'languagesEmpty',
+  'iframeMismatch', 'isSoftwareRenderer', 'noisePoisoned', 'userAgent', 'userAgentData',
+  'hardwareConcurrency', 'deviceMemory', 'maxTouchPoints', 'languages', 'pdfViewerEnabled',
+  'plugins', 'mimeTypes', 'AudioContext', 'webkitAudioContext', 'OfflineAudioContext',
+  'webkitOfflineAudioContext', 'createOscillator', 'createDynamicsCompressor', 'createAnalyser',
+  'createScriptProcessor', 'getFloatFrequencyData', 'startRendering', 'RTCPeerConnection',
+  'createDataChannel', 'createOffer', 'setLocalDescription', 'mediaDevices', 'enumerateDevices',
+  'toDataURL', 'isPointInPath', 'measureText', 'getShaderPrecisionFormat', 'getSupportedExtensions',
+  'readPixels', 'getBoundingClientRect', 'movementX', 'movementY', 'isTrusted', 'pointerType',
+  'outerWidth', 'outerHeight', 'contentWindow'
+]);
 
 function decodeTemplateChunk(raw) {
   let out = '';
@@ -535,6 +543,30 @@ function fastObfuscate(rawCode) {
       continue;
     }
 
+    // Sensitive dot-property access bracket obfuscation: obj.webdriver -> obj[_0x(...)] (and a?.webdriver -> a?.[_0x(...)])
+    if (ch === '.' && (prevSigChar === 'A' || prevSigChar === ')' || prevSigChar === ']' || prevSigChar === '?')) {
+      const nextCode = rawCode.charCodeAt(i + 1);
+      if ((nextCode >= 65 && nextCode <= 90) || (nextCode >= 97 && nextCode <= 122) || nextCode === 95 || nextCode === 36) {
+        let j = i + 2;
+        while (j < rawCode.length) {
+          const cc = rawCode.charCodeAt(j);
+          if ((cc >= 65 && cc <= 90) || (cc >= 97 && cc <= 122) || (cc >= 48 && cc <= 57) || cc === 95 || cc === 36) j++;
+          else break;
+        }
+        const prop = rawCode.slice(i + 1, j);
+        if (SENSITIVE_PROPS.has(prop)) {
+          if (i > segStart) out.push(rawCode.slice(segStart, i));
+          const call = `${fnName}(0x${intern(prop).toString(16)})`;
+          out.push(rawCode[i - 1] === '?' ? `.[${call}]` : `[${call}]`);
+          segStart = j;
+          prevSigChar = ']';
+          prevIdent = '';
+          i = j;
+          continue;
+        }
+      }
+    }
+
     // Identifiers (track keyword context for regex disambiguation)
     const code = ch.charCodeAt(0);
     if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36) {
@@ -588,7 +620,10 @@ function fastObfuscate(rawCode) {
 
 function computeInputFingerprint(targets, opts = {}) {
   const h = createHash('sha256');
-  h.update('xxf-build-v2|' + [...targets].sort().join(',') + '|legacy=' + (opts.legacyObfuscator ? '1' : '0'));
+  const buildDefineDigest = createHash('sha256')
+    .update(JSON.stringify([opts.secretKey ?? '', opts.appKey ?? '', opts.keyId ?? '']))
+    .digest('hex');
+  h.update('xxf-build-v3|' + [...targets].sort().join(',') + '|legacy=' + (opts.legacyObfuscator ? '1' : '0') + '|def=' + buildDefineDigest);
   const files = [
     ...walkFiles(resolve(ROOT, 'src')),
     resolve(ROOT, 'index.html'),
@@ -669,7 +704,8 @@ export function createBuilder() {
       }),
       esbuild.context({
         entryPoints: [resolve(ROOT, 'src/sdk/dist-entry.ts')],
-        bundle: true, format: 'iife', globalName: '__XXF_BUNDLE__', target: 'es2020', minify: true, write: false
+        bundle: true, format: 'iife', globalName: '__XXF_BUNDLE__', target: 'es2020', minify: true, write: false,
+        define: { __XXF_BUILD_SECRET__: '""', __XXF_BUILD_APP_KEY__: '""', __XXF_BUILD_KEY_ID__: '""' }
       })
     ]);
     contexts = { sdkEs, sdkCjs, sdkIife, demo, obfRaw };
@@ -758,12 +794,25 @@ export function createBuilder() {
       tasks.push((async () => {
         const obfOut = resolve(ROOT, 'dist/obfuscated');
         mkdirSync(obfOut, { recursive: true });
-        const rawRes = await runBuild('obfRaw', {
+        const buildSecret = opts.secretKey ?? '';
+        const buildAppKey = opts.appKey ?? '';
+        const buildKeyId = opts.keyId ?? '';
+        const hasCustomDefine = Boolean(buildSecret || buildAppKey || buildKeyId || opts.legacyObfuscator);
+        const obfCfg = {
           entryPoints: [resolve(ROOT, 'src/sdk/dist-entry.ts')],
-          bundle: true, format: 'iife', globalName: '__XXF_BUNDLE__', target: 'es2020', minify: true, write: false
-        });
+          bundle: true, format: 'iife', globalName: '__XXF_BUNDLE__',
+          // Lower ES2020 optional calls (`fn?.()`) to ES2019 before javascript-obfuscator control-flow flattening
+          target: opts.legacyObfuscator ? 'es2019' : 'es2020',
+          minify: true, write: false,
+          define: {
+            __XXF_BUILD_SECRET__: JSON.stringify(buildSecret),
+            __XXF_BUILD_APP_KEY__: JSON.stringify(buildAppKey),
+            __XXF_BUILD_KEY_ID__: JSON.stringify(buildKeyId)
+          }
+        };
+        const rawRes = hasCustomDefine ? await esbuild.build(obfCfg) : await runBuild('obfRaw', obfCfg);
         const rawCode = rawRes.outputFiles[0].text;
-        for (const sig of ['Unsupported token prefix', 'decodeToken', 'decodeTokenAsync']) {
+        for (const sig of ['Unsupported token prefix', 'decodeToken', 'decodeTokenAsync', 'verifyRiskHeaders']) {
           if (rawCode.includes(sig)) throw new Error(`Raw bundle unexpectedly contains decoder signature: ${sig}`);
         }
         const obfCode = opts.legacyObfuscator
@@ -850,6 +899,30 @@ async function runDaemon() {
   }
 }
 
+function parseCliOptions(args, env = process.env) {
+  const readFlag = (name) => {
+    const eq = args.find((a) => a.startsWith(`${name}=`));
+    if (eq) return eq.slice(name.length + 1);
+    const idx = args.indexOf(name);
+    return idx !== -1 && args[idx + 1] && !args[idx + 1].startsWith('-') ? args[idx + 1] : undefined;
+  };
+  const consumedValues = new Set();
+  for (const name of ['--secret-key', '--app-key', '--key-id', '--profile']) {
+    const idx = args.indexOf(name);
+    if (idx !== -1 && args[idx + 1] && !args[idx + 1].startsWith('-')) consumedValues.add(idx + 1);
+  }
+  const profile = readFlag('--profile');
+  const targets = args.filter((a, i) => !a.startsWith('-') && !consumedValues.has(i));
+  return {
+    targets,
+    clean: args.includes('--clean') || args.includes('--no-cache'),
+    legacyObfuscator: args.includes('--legacy') || profile === 'hardened',
+    secretKey: readFlag('--secret-key') ?? env.XXF_SECRET_KEY ?? '',
+    appKey: readFlag('--app-key') ?? env.XXF_APP_KEY ?? '',
+    keyId: readFlag('--key-id') ?? env.XXF_KEY_ID ?? ''
+  };
+}
+
 // CLI entrypoint
 const isMain = process.argv[1] && statSync(process.argv[1]).ino === statSync(fileURLToPath(import.meta.url)).ino;
 if (isMain) {
@@ -857,11 +930,15 @@ if (isMain) {
   if (args.includes('--daemon')) {
     await runDaemon();
   } else {
-    const clean = args.includes('--clean') || args.includes('--no-cache');
-    const legacy = args.includes('--legacy');
-    const targets = args.filter((a) => !a.startsWith('-'));
+    const parsed = parseCliOptions(args);
     const builder = createBuilder();
-    const res = await builder.build(targets.length ? targets : ['sdk', 'demo'], { clean, legacyObfuscator: legacy });
+    const res = await builder.build(parsed.targets.length ? parsed.targets : ['sdk', 'demo'], {
+      clean: parsed.clean,
+      legacyObfuscator: parsed.legacyObfuscator,
+      secretKey: parsed.secretKey,
+      appKey: parsed.appKey,
+      keyId: parsed.keyId
+    });
     console.log(`[xxf] Built [${res.targets.join(', ')}] in ${res.durationMs}ms${res.cached ? ' (cache)' : ''}`);
   }
 }

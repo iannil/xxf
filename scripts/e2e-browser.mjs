@@ -66,7 +66,7 @@ const E2E_HTML = `<!doctype html>
   </div>
   <pre id="report">Waiting for async collectors...</pre>
   <script type="module">
-    import { decodeToken, decodeTokenAsync, createRiskSDK, DEFAULT_SECRET_KEY } from '/sdk/xxf.es.js';
+    import { decodeToken, decodeTokenAsync, verifyRiskHeaders, createRiskSDK, DEFAULT_SECRET_KEY } from '/sdk/xxf.es.js';
 
     const statusEl = document.getElementById('status');
     const reportEl = document.getElementById('report');
@@ -99,17 +99,18 @@ const E2E_HTML = `<!doctype html>
       checks.audioOk = snap.collectors.audio?.status === 'ok' && Boolean(snap.collectors.audio?.hash);
       checks.audioUsedOfflineContext = window.__E2E_METRICS__.offlineRenderCalls >= 1;
       checks.audioZeroScriptProcessor = window.__E2E_METRICS__.scriptProcessorCalls === 0;
-      checks.audioStreamClosedNotKept = audioVal?.state === 'closed' && audioVal?.streamKeptAlive === false && typeof audioVal?.sampleSum === 'number' && audioVal.sampleSum > 0;
+      checks.audioStreamClosedNotKept = audioVal?.state === 'closed' && audioVal?.streamKeptAlive === false && typeof audioVal?.sampleSum === 'number' && audioVal.sampleSum > 0 && audioVal?.compressorUsed === true;
 
-      const headers = window.__xxfModule.getRiskParams('obf_e2e');
+      const headers = window.__xxfModule.getRiskParams('obf_e2e', { challenge: 'e2e-ch-1' });
+      const compactHeaders = window.__xxfModule.getCompactHeaders('obf_e2e', { challenge: 'e2e-ch-2' });
       const syncXxf = window.getXxfToken('obf_e2e');
       const syncUid = window.getUidToken();
 
       const usedNonces = new Set();
       const consumeNonce = (nc) => (usedNonces.has(nc) ? false : (usedNonces.add(nc), true));
-      const decXxf = decodeToken(headers['xxf-ua'], DEFAULT_SECRET_KEY, { maxAgeMs: 60_000, consumeNonce });
+      const decXxf = decodeToken(headers['xxf-ua'], DEFAULT_SECRET_KEY, { maxAgeMs: 60_000, expectedScene: 'obf_e2e', expectedChallenge: 'e2e-ch-1', consumeNonce });
       const decXxfReplay = decodeToken(headers['xxf-ua'], DEFAULT_SECRET_KEY, { maxAgeMs: 60_000, consumeNonce });
-      const decBh = decodeToken(headers['xxf-bh'], DEFAULT_SECRET_KEY, { maxAgeMs: 60_000, consumeNonce });
+      const decBh = decodeToken(headers['xxf-bh'], DEFAULT_SECRET_KEY, { maxAgeMs: 60_000, expectedScene: 'obf_e2e', expectedChallenge: 'e2e-ch-1', consumeNonce });
       const decBhReplay = decodeToken(headers['xxf-bh'], DEFAULT_SECRET_KEY, { maxAgeMs: 60_000, consumeNonce });
       const decUid = decodeToken(headers['xxf-uid'], DEFAULT_SECRET_KEY);
       const decGlobalXxf = decodeToken(syncXxf, DEFAULT_SECRET_KEY, { maxAgeMs: 60_000, consumeNonce });
@@ -120,6 +121,12 @@ const E2E_HTML = `<!doctype html>
       const freshForAsync = window.getXxfToken('obf_async');
       const decAsyncOk = await decodeTokenAsync(freshForAsync, DEFAULT_SECRET_KEY, { maxAgeMs: 60_000, consumeNonce: asyncConsume });
       const decAsyncReplay = await decodeTokenAsync(freshForAsync, DEFAULT_SECRET_KEY, { maxAgeMs: 60_000, consumeNonce: asyncConsume });
+      const verifiedBundle = await verifyRiskHeaders(compactHeaders, [DEFAULT_SECRET_KEY], {
+        expectedScene: 'obf_e2e', expectedChallenge: 'e2e-ch-2', requireUid: true, requireBehavior: true, maxAgeMs: 60_000, consumeNonce: asyncConsume
+      });
+      const verifiedBundleReplay = await verifyRiskHeaders(compactHeaders, [DEFAULT_SECRET_KEY], {
+        expectedScene: 'obf_e2e', expectedChallenge: 'e2e-ch-2', maxAgeMs: 60_000, consumeNonce: asyncConsume
+      });
 
       checks.xxfValid128BitNonce = decXxf.valid === true && decXxf.payload?.sc === 'obf_e2e' && typeof decXxf.payload?.nc === 'string' && decXxf.payload.nc.length === 32 && Boolean(decXxf.payload?.fp?.audio);
       checks.xxfReplayRejected = decXxfReplay.valid === false && /Replayed/i.test(decXxfReplay.error || '');
@@ -129,6 +136,7 @@ const E2E_HTML = `<!doctype html>
       checks.globalXxfValid = decGlobalXxf.valid === true;
       checks.syncDecodeFailClosedOnAsync = syncFailClosed.valid === false && /decodeTokenAsync/i.test(syncFailClosed.error || '');
       checks.asyncDecodeReplayVerified = decAsyncOk.valid === true && decAsyncReplay.valid === false && /Replayed/i.test(decAsyncReplay.error || '');
+      checks.verifyRiskHeadersBundleAndReplay = verifiedBundle.valid === true && verifiedBundleReplay.valid === false && /Replayed/i.test(verifiedBundleReplay.error || '');
 
       let prodGuardThrew = false;
       try { createRiskSDK({ profile: 'production' }); } catch (err) { prodGuardThrew = /secretKey/i.test(String(err)); }

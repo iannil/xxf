@@ -27,7 +27,7 @@ export function mountSliderLab(
   let targetDist = 210, dragging = false, startX = 0, resetTimer: ReturnType<typeof setTimeout> | null = null;
   let session: ReturnType<RiskSDK['createSliderSession']> | null = null, lastRep: SliderReport | null = null;
 
-  container.innerHTML = `<div class="panel-title"><span id="slider-title"></span><div class="btn-row"><button id="btn-sim-bot"></button><button id="btn-reset-slider"></button></div></div>
+  container.innerHTML = `<div class="panel-title"><span id="slider-title"></span><div class="btn-row"><button id="btn-sim-bot"></button><button id="btn-sim-noise"></button><button id="btn-reset-slider"></button></div></div>
     <p class="panel-sub" id="slider-sub"></p>
     <div class="slider-track" id="slider-track"><div class="slider-fill" id="slider-fill"></div><div class="slider-target" id="slider-target"></div><div class="slider-thumb" id="slider-thumb">&rarr;</div></div>
     <canvas class="trail-canvas" id="trail-canvas" width="520" height="112"></canvas><div class="summary-strip" id="slider-metrics" style="margin-top:12px;"></div>`;
@@ -58,7 +58,7 @@ export function mountSliderLab(
     metricsEl.innerHTML = [
       [t.mHuman, `<span class="badge ${cls}">${r.humanScore} / 100</span>`],
       [t.mDur, `${r.durationMs}ms · ${r.pointCount}pts · dtCv=${r.dtCv}`],
-      [t.mJitter, `std=${r.yDeviationStd}px · zm=${Math.round(r.zeroMovementRatio * 100)}%`],
+      [t.mJitter, `std=${r.yDeviationStd}px · flip=${Math.round(r.ySignFlipRatio * 100)}% · zm=${Math.round(r.zeroMovementRatio * 100)}%`],
       [t.mAnom, `${r.completed ? t.aligned : t.missed} · ${r.anomalies.join(', ') || t.none}`]
     ].map(([k, v]) => `<div class="metric-box"><div class="metric-label">${k}</div><div class="metric-value">${v}</div></div>`).join('');
   };
@@ -66,7 +66,8 @@ export function mountSliderLab(
   const setLang = () => {
     const t = getCopy();
     q('#slider-title').textContent = t.sliderTitle; q('#slider-sub').textContent = t.sliderSub;
-    q('#btn-sim-bot').textContent = t.btnSimBot; q('#btn-reset-slider').textContent = t.btnReset;
+    q('#btn-sim-bot').textContent = t.btnSimBot; q('#btn-sim-noise').textContent = t.btnSimNoise;
+    q('#btn-reset-slider').textContent = t.btnReset;
     renderReport(lastRep);
   };
 
@@ -95,6 +96,15 @@ export function mountSliderLab(
     s.start(0, 24, t0);
     for (let i = 1; i <= 20; i++) s.move((targetDist * i) / 20, 24, t0 + i * 9, 0, 0);
     const report = s.end(targetDist, 24, t0 + 189);
+    setThumb(Math.min(Math.max(1, track.clientWidth - 48), Math.max(0, targetDist)));
+    renderReport(report); onReport(report); scheduleReturn();
+  });
+  q('#btn-sim-noise').addEventListener('click', () => {
+    clearTimer();
+    const s = getSdk().createSliderSession(targetDist), t0 = performance.now();
+    s.start(0, 24, t0);
+    for (let i = 1; i <= 20; i++) s.move((targetDist * i) / 20, 24 + (i % 2 === 0 ? 2 : -2), t0 + i * 25 + (i % 3), 0, 0);
+    const report = s.end(targetDist, 24, t0 + 528);
     setThumb(Math.min(Math.max(1, track.clientWidth - 48), Math.max(0, targetDist)));
     renderReport(report); onReport(report); scheduleReturn();
   });

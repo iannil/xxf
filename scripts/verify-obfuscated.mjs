@@ -8,9 +8,14 @@ const sdkEsPath = resolve(process.cwd(), 'dist/sdk/xxf.es.js');
 
 const code = readFileSync(bundlePath, 'utf8');
 
-// Verify no plaintext decoder error string leaked into obfuscated bundle
-if (code.includes('Unsupported token prefix') || code.includes('decodeTokenAsync')) {
-  throw new Error('Obfuscated bundle unexpectedly contains decoder code!');
+// Verify no plaintext decoder error string or sensitive probe property leaked into obfuscated bundle
+for (const forbidden of [
+  'Unsupported token prefix', 'decodeTokenAsync', 'verifyRiskHeaders',
+  '.webdriver', '.OfflineAudioContext', '.movementX', '.getBoundingClientRect'
+]) {
+  if (code.includes(forbidden)) {
+    throw new Error(`Obfuscated bundle unexpectedly contains plaintext symbol: ${forbidden}`);
+  }
 }
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
@@ -35,9 +40,11 @@ try {
   if (
     dom.window.decodeToken !== undefined ||
     dom.window.__XXF_BUNDLE__?.decodeToken !== undefined ||
-    xxfMod.decodeToken !== undefined
+    dom.window.__XXF_BUNDLE__?.verifyRiskHeaders !== undefined ||
+    xxfMod.decodeToken !== undefined ||
+    xxfMod.verifyRiskHeaders !== undefined
   ) {
-    throw new Error('Obfuscated bundle unexpectedly exposed decodeToken!');
+    throw new Error('Obfuscated bundle unexpectedly exposed decoder or verifier API!');
   }
 
   const xxfToken = xxfMod.getXxfToken('obf_verify');

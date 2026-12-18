@@ -4,10 +4,13 @@ import { hash64 } from '../crypto/hash';
 
 export interface WebGLFingerprint {
   vendor: string; renderer: string; unmaskedVendor: string | null; unmaskedRenderer: string | null;
+  isSoftwareRenderer: boolean;
   version: string; shadingLanguageVersion: string; maxTextureSize: number | null; maxVertexAttribs: number | null;
   maxViewportDims: number[]; extensionCount: number; extensionsHash: string;
   fragmentHighFloatPrecision: string; renderHash: string;
 }
+
+const SOFTWARE_RENDERER_RE = /swiftshader|llvmpipe|softpipe|mesa\s+offscreen|subzero|virtualbox|vmware|basic render driver|microsoft basic/i;
 
 function tryRenderHash(gl: WebGLRenderingContext): string {
   if (typeof gl.createShader !== 'function' || typeof gl.createProgram !== 'function' || typeof gl.readPixels !== 'function') return 'no-shader-api';
@@ -15,8 +18,9 @@ function tryRenderHash(gl: WebGLRenderingContext): string {
   try {
     vs = gl.createShader(gl.VERTEX_SHADER); fs = gl.createShader(gl.FRAGMENT_SHADER); prog = gl.createProgram();
     if (!vs || !fs || !prog) return 'no-program';
-    gl.shaderSource(vs, 'attribute vec2 p;void main(){gl_Position=vec4(p,0.0,1.0);}'); gl.compileShader(vs);
-    gl.shaderSource(fs, 'precision mediump float;void main(){gl_FragColor=vec4(0.23,0.67,0.89,1.0);}'); gl.compileShader(fs);
+    // Varying trig/hash fragment shader exercises GPU transcendental & interpolation hardware differences
+    gl.shaderSource(vs, 'attribute vec2 p;varying vec2 v;void main(){v=p;gl_Position=vec4(p,0.0,1.0);}'); gl.compileShader(vs);
+    gl.shaderSource(fs, 'precision mediump float;varying vec2 v;void main(){float r=sin(v.x*3.14159)*0.5+0.5;float g=cos(v.y*2.71828)*0.5+0.5;float b=fract(dot(v,vec2(12.9898,78.233)));gl_FragColor=vec4(r,g,b,1.0);}'); gl.compileShader(fs);
     gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog); gl.useProgram(prog);
     buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.8, -0.7, 0.8, -0.5, 0.1, 0.85]), gl.STATIC_DRAW);
@@ -26,7 +30,7 @@ function tryRenderHash(gl: WebGLRenderingContext): string {
     const px = new Uint8Array(64 * 64 * 4);
     gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, px);
     let sample = '';
-    for (let i = 0; i < px.length; i += 64) sample += px[i].toString(16).padStart(2, '0');
+    for (let i = 0; i < px.length; i += 16) sample += px[i].toString(16).padStart(2, '0');
     return hash64(sample);
   } catch { return 'render-error'; } finally {
     safe(() => {
@@ -49,11 +53,14 @@ export function collectWebGL(): CollectorExecutionOutput<WebGLFingerprint> {
     const dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as ArrayLike<number> | null;
     const prec = typeof gl.getShaderPrecisionFormat === 'function' ? gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT) : null;
     const sp = (p: number) => String(gl.getParameter(p) ?? '');
+    const renderer = sp(gl.RENDERER);
+    const unmaskedRenderer = dbg ? sp(dbg.UNMASKED_RENDERER_WEBGL) : null;
+    const isSoftwareRenderer = SOFTWARE_RENDERER_RE.test(unmaskedRenderer || renderer);
     return {
       status: 'ok',
       value: {
-        vendor: sp(gl.VENDOR), renderer: sp(gl.RENDERER),
-        unmaskedVendor: dbg ? sp(dbg.UNMASKED_VENDOR_WEBGL) : null, unmaskedRenderer: dbg ? sp(dbg.UNMASKED_RENDERER_WEBGL) : null,
+        vendor: sp(gl.VENDOR), renderer,
+        unmaskedVendor: dbg ? sp(dbg.UNMASKED_VENDOR_WEBGL) : null, unmaskedRenderer, isSoftwareRenderer,
         version: sp(gl.VERSION), shadingLanguageVersion: sp(gl.SHADING_LANGUAGE_VERSION),
         maxTextureSize: Number(gl.getParameter(gl.MAX_TEXTURE_SIZE) ?? 0) || null,
         maxVertexAttribs: Number(gl.getParameter(gl.MAX_VERTEX_ATTRIBS) ?? 0) || null,

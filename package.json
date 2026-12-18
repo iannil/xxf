@@ -1,10 +1,10 @@
 {
   "name": "xxf-risk-sdk",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
-  "description": "小旋风 (XXF) — Standalone browser fingerprinting, realtime Web Audio telemetry, and anti-bot risk-control SDK",
+  "description": "小旋风 (XXF) — Zero-dependency browser fingerprinting, cross-collector consistency, and anti-AI Agent risk-control SDK",
   "main": "./dist/sdk/xxf.cjs",
   "module": "./dist/sdk/xxf.es.js",
   "types": "./dist/sdk/index.d.ts",
@@ -44,8 +44,9 @@
     "build:daemon": "node scripts/build.mjs --daemon",
     "build:obfuscated": "node scripts/build-obfuscated.mjs",
     "verify:obfuscated": "node scripts/verify-obfuscated.mjs",
+    "bench:detection": "node scripts/bench-detection.mjs",
     "e2e:browsers": "node scripts/e2e-browser.mjs",
-    "prepublishOnly": "npm run typecheck && npm run build:all -- --clean && npm run verify:obfuscated && npm test"
+    "prepublishOnly": "npm run typecheck && npm run build:all -- --clean && npm run verify:obfuscated && npm test && npm run bench:detection"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

@@ -1,4 +1,4 @@
-export const SDK_VERSION = '1.0.0-xxf';
+export const SDK_VERSION = '1.1.0-xxf';
 export const ALL_COLLECTOR_IDS = [
   'navigator', 'screen', 'canvas', 'webgl', 'fonts',
   'plugins', 'mediaCodecs', 'webrtc', 'mediaDevices', 'automation', 'audio'
@@ -8,6 +8,52 @@ export type CollectorId = (typeof ALL_COLLECTOR_IDS)[number];
 export type CollectorStatus = 'pending' | 'ok' | 'waiting-gesture' | 'unsupported' | 'timeout' | 'error';
 export type RiskVerdictLabel = 'HUMAN' | 'SUSPICIOUS' | 'BOT_OR_AI';
 export type TokenKind = 'XXF' | 'UID' | 'BH';
+export type SecretKeyInput = string | readonly string[] | Record<string, string>;
+
+export type RiskReasonCode =
+  | 'auto.webdriver'
+  | 'auto.headless_ua'
+  | 'auto.globals'
+  | 'auto.cdp_runtime'
+  | 'auto.zero_outer'
+  | 'auto.tostring_tamper'
+  | 'auto.coarse_clock'
+  | 'auto.webdriver_own_prop'
+  | 'auto.chrome_missing'
+  | 'auto.empty_languages'
+  | 'auto.iframe_mismatch'
+  | 'xcol.software_webgl'
+  | 'xcol.os_font_mismatch'
+  | 'xcol.mobile_touch_mismatch'
+  | 'xcol.screen_bounds'
+  | 'xcol.fp_noise_poisoned'
+  | 'bh.untrusted_events'
+  | 'bh.cursor_teleport'
+  | 'bh.no_approach_multi'
+  | 'bh.no_approach_once'
+  | 'bh.center_clicks'
+  | 'bh.zero_movement'
+  | 'bh.low_pointer_entropy'
+  | 'bh.short_click_hold'
+  | 'bh.uniform_key_cadence'
+  | 'bh.zero_key_hold'
+  | 'bh.synthetic_input'
+  | 'sl.uniform_dt'
+  | 'sl.zero_movement'
+  | 'sl.no_approach'
+  | 'sl.synthetic_trail';
+
+export interface RiskPolicy {
+  suspiciousThreshold?: number;
+  botThreshold?: number;
+  weights?: Partial<Record<RiskReasonCode, number>>;
+  disabledCodes?: readonly RiskReasonCode[];
+}
+
+export interface TokenContext {
+  challenge?: string;
+  bind?: string;
+}
 
 export interface CollectorResult<T = unknown> {
   id: CollectorId; status: CollectorStatus; hash: string; value: T | null; durationMs: number; error?: string;
@@ -21,6 +67,7 @@ export interface AudioCollectorValue {
   sampleRate: number | null; baseLatency: number | null; outputLatency: number | null; maxChannelCount: number | null;
   frequency: number; bufferSize: number; fftSize: number; sampleSum: number | null; rms: number | null;
   sliceHash: string; analyserHash: string; waveformPreview: number[]; framesCaptured: number; streamKeptAlive: boolean;
+  compressorUsed?: boolean; noisePoisoned?: boolean;
 }
 export interface BehaviorSummary {
   dwellMs: number; pointerMoves: number; rawPointerMoves: number; clicks: number;
@@ -28,12 +75,16 @@ export interface BehaviorSummary {
   trustedRatio: number; pointerEntropy: number; keyIntervalStdMs: number;
   teleportCount: number; clickWithoutApproachCount: number;
   centerClickCount: number; centerClickRatio: number; zeroMovementRatio: number;
+  avgClickHoldMs: number; shortHoldClickCount: number; avgHoverDwellMs: number;
+  keyHoldAvgMs: number; keyHoldSamples: number; keyIntervalSamples: number; keyIntervalCv: number;
+  pasteOrAutofillCount: number; syntheticInputCount: number;
 }
 export interface SliderPoint { x: number; y: number; t: number; mx?: number; my?: number; }
 export interface SliderReport {
   pointCount: number; durationMs: number; distanceX: number; targetDistance: number; completed: boolean;
   avgSpeedPxPerMs: number; maxSpeedPxPerMs: number; accelerationJitter: number; yDeviationStd: number;
   linearity: number; overshootPx: number; dtCv: number; zeroMovementRatio: number;
+  xSpeedCv: number; ySignFlipRatio: number;
   approachedBeforeDrag: boolean; anomalies: string[]; humanScore: number;
   compactTrail: Array<[number, number, number]>; points: SliderPoint[];
 }
@@ -43,17 +94,24 @@ export interface SliderSession {
   end(x: number, y: number, t?: number): SliderReport;
   getPoints(): SliderPoint[];
 }
-export interface RiskVerdict { label: RiskVerdictLabel; botScore: number; reasons: string[]; }
+export interface RiskVerdict { label: RiskVerdictLabel; botScore: number; codes: RiskReasonCode[]; reasons: string[]; }
 export interface RiskSnapshot {
   version: string; appKey: string; initialized: boolean; updatedAt: number;
   uid: string; persistedUid: string | null; compositeHash: string; automationMask: number;
   verdict: RiskVerdict; collectors: Record<CollectorId, CollectorResult>;
   behavior: BehaviorSummary; lastSlider: SliderReport | null;
 }
-export interface RiskHeaders { 'xxf-ua': string; 'xxf-bh': string; 'xxf-uid': string; 'xxf-token': string; }
+export interface CompactRiskHeaders { 'xxf-ua': string; 'xxf-bh': string; 'xxf-uid': string; }
+export interface RiskHeaders extends CompactRiskHeaders { 'xxf-token': string; }
+export type RiskHeaderInput =
+  | Headers
+  | CompactRiskHeaders
+  | RiskHeaders
+  | Record<string, string | readonly string[] | undefined>;
 export interface RiskSDKOptions {
-  appKey?: string; secretKey?: string; profile?: 'lab' | 'production'; allowDefaultSecret?: boolean;
-  consent?: boolean; disabledCollectors?: CollectorId[]; enableCdpConsoleProbe?: boolean;
+  appKey?: string; secretKey?: string; keyId?: string; profile?: 'lab' | 'production'; allowDefaultSecret?: boolean;
+  consent?: boolean; disabledCollectors?: CollectorId[]; enableCdpConsoleProbe?: boolean; enableIframeProbe?: boolean;
+  policy?: RiskPolicy; compactTokenReasons?: boolean; sliderFreshnessMs?: number;
   autoMountFacade?: boolean; mountGlobalShortcuts?: boolean; persistUid?: boolean;
   asyncTimeoutMs?: number; audio?: AudioCollectorOptions; webrtc?: { iceServers?: RTCIceServer[] };
 }
@@ -62,28 +120,76 @@ export interface RiskSDK {
   ready(timeoutMs?: number): Promise<RiskSnapshot>;
   getSnapshot(): RiskSnapshot;
   subscribe(listener: (snapshot: RiskSnapshot) => void): () => void;
-  getXxfToken(scene?: string): string;
+  getXxfToken(scene?: string, context?: TokenContext): string;
   getUidToken(): string;
-  getRiskHeaders(scene?: string): RiskHeaders;
+  getRiskHeaders(scene?: string, context?: TokenContext): RiskHeaders;
+  getCompactHeaders(scene?: string, context?: TokenContext): CompactRiskHeaders;
+  attachHeaders(init?: RequestInit, scene?: string, context?: TokenContext): RequestInit;
   createSliderSession(targetDistance: number): SliderSession;
   getLastSliderReport(): SliderReport | null;
+  resetBehavior(): void;
+  clearSliderReport(): void;
   resumeAudio(): Promise<AudioContextState | 'unsupported'>;
   releaseAudio(): Promise<void>;
   destroy(): Promise<void>;
 }
 export interface XxfModuleFacade {
-  version: string; getXxfToken(scene?: string): string; getUidToken(): string;
-  getRiskParams(scene?: string): RiskHeaders; getSnapshot(): RiskSnapshot;
+  version: string; getXxfToken(scene?: string, context?: TokenContext): string; getUidToken(): string;
+  getRiskParams(scene?: string, context?: TokenContext): RiskHeaders;
+  getCompactHeaders(scene?: string, context?: TokenContext): CompactRiskHeaders;
+  getSnapshot(): RiskSnapshot; resetBehavior(): void; clearSliderReport(): void;
   resumeAudio(): Promise<AudioContextState | 'unsupported'>; releaseAudio(): Promise<void>; destroy(): Promise<void>;
 }
 export interface DecodeTokenOptions {
   maxAgeMs?: number; nowMs?: number; clockSkewMs?: number;
+  expectedKind?: TokenKind | readonly TokenKind[];
+  expectedScene?: string | readonly string[];
+  expectedAppKey?: string;
+  expectedChallenge?: string;
+  expectedBind?: string;
   seenNonces?: Set<string>; consumeNonce?: (nonce: string, maxAgeMs?: number) => boolean;
 }
 export interface DecodeTokenAsyncOptions extends Omit<DecodeTokenOptions, 'consumeNonce'> {
   consumeNonce?: (nonce: string, maxAgeMs?: number) => boolean | Promise<boolean>;
 }
 export interface DecodedToken<T = Record<string, unknown>> {
-  valid: boolean; kind?: TokenKind; version?: number; prefix?: string;
+  valid: boolean; kind?: TokenKind; version?: number; prefix?: string; keyId?: string;
   saltHex?: string; macHex?: string; crc32Hex?: string; payload?: T; error?: string;
+}
+export interface XxfTokenPayload {
+  v: number; app: string; sc: string; ts: number; nc: string; uid: string;
+  au: string; am: number; bs: number; vl: RiskVerdictLabel;
+  br: string[]; bc?: RiskReasonCode[]; kid?: string; ch?: string; bd?: string;
+  fp: Record<string, string>; st: Record<string, CollectorStatus>;
+  bh: Record<string, number>; sl: Record<string, unknown> | null;
+}
+export interface BhTokenPayload {
+  v: number; ts: number; nc: string; sc: string; kid?: string; ch?: string; bd?: string;
+  vd: RiskVerdict; bh: BehaviorSummary;
+  sl: Omit<SliderReport, 'pointCount' | 'points'> | null;
+}
+export interface UidTokenPayload {
+  v: number; uid: string; fpCount: number; persistedUid?: string; kid?: string;
+}
+export interface VerifyRiskHeadersOptions extends Omit<DecodeTokenAsyncOptions, 'expectedKind'> {
+  requireUid?: boolean;
+  requireBehavior?: boolean;
+  maxHeaderDriftMs?: number;
+  verifySliderTrail?: boolean;
+  policy?: RiskPolicy;
+}
+export interface VerifiedRiskHeaders {
+  valid: boolean;
+  error?: string;
+  uid?: string;
+  scene?: string;
+  appKey?: string;
+  keyId?: string;
+  verdict?: RiskVerdict;
+  serverSliderReport?: SliderReport | null;
+  tokens: {
+    ua?: DecodedToken<XxfTokenPayload>;
+    bh?: DecodedToken<BhTokenPayload>;
+    uid?: DecodedToken<UidTokenPayload>;
+  };
 }

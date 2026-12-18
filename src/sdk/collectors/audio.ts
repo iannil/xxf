@@ -60,6 +60,7 @@ export function createRealtimeAudioCollector(
       maxChannelCount: ctx?.destination?.maxChannelCount ?? null, frequency, bufferSize, fftSize,
       sampleSum: p?.sampleSum ?? null, rms: p?.rms ?? null, sliceHash: p?.sliceHash ?? '', analyserHash: p?.analyserHash ?? '',
       waveformPreview: p?.waveformPreview ?? [], framesCaptured: p?.framesCaptured ?? 0, streamKeptAlive: p?.streamKeptAlive ?? false,
+      compressorUsed: p?.compressorUsed ?? false, noisePoisoned: p?.noisePoisoned ?? false,
       ...over
     };
   };
@@ -79,7 +80,11 @@ export function createRealtimeAudioCollector(
 
   const emitOk = (val: AudioCollectorValue) => {
     captured = true;
-    const next = makeRes('ok', val, hash64([val.sampleRate, val.maxChannelCount, val.baseLatency, val.sampleSum, val.rms, val.sliceHash, val.analyserHash].join('|')));
+    // Exclude volatile hardware baseLatency (Bluetooth/headphone switches) and randomized PCM when noise-poisoned
+    const stableParts = val.noisePoisoned
+      ? [val.sampleRate, val.maxChannelCount, 'poisoned']
+      : [val.sampleRate, val.maxChannelCount, val.sampleSum, val.rms, val.sliceHash, val.analyserHash];
+    const next = makeRes('ok', val, hash64(stableParts.join('|')));
     emit(next); return next;
   };
   const finishCapture = (ch: Float32Array) => {
@@ -118,6 +123,43 @@ export function createRealtimeAudioCollector(
     }
   };
 
+  const renderOfflineOnce = async (
+    OfflineCtor: OfflineAudioCtor, len: number, timeoutMs: number
+  ): Promise<{ buffer: AudioBuffer; sampleRate: number; maxChannelCount: number; compressorUsed: boolean }> => {
+    const offline = new OfflineCtor(1, len, 44100);
+    const oOsc = offline.createOscillator();
+    oOsc.type = 'sawtooth';
+    setParam(oOsc.frequency, frequency, 0);
+    let compressorUsed = false;
+    if (typeof offline.createDynamicsCompressor === 'function') {
+      const comp = offline.createDynamicsCompressor();
+      setParam(comp.threshold, -50, 0);
+      setParam(comp.knee, 40, 0);
+      setParam(comp.ratio, 12, 0);
+      setParam(comp.attack, 0, 0);
+      setParam(comp.release, 0.25, 0);
+      oOsc.connect(comp);
+      comp.connect(offline.destination);
+      compressorUsed = true;
+    } else {
+      oOsc.connect(offline.destination);
+    }
+    oOsc.start(0);
+    const buffer = await new Promise<AudioBuffer>((resolve, reject) => {
+      let settled = false;
+      const finish = (cb: () => void) => {
+        if (settled) return; settled = true; clearTimer('cap');
+        if (resumeRaceResolve === abort) resumeRaceResolve = null;
+        cb();
+      };
+      const abort = () => finish(() => reject(new Error('OfflineAudioContext aborted')));
+      resumeRaceResolve = abort;
+      captureTimer = setTimeout(() => finish(() => reject(new Error('OfflineAudioContext render timeout'))), timeoutMs);
+      Promise.resolve(offline.startRendering()).then((buf) => finish(() => resolve(buf)), (err) => finish(() => reject(err)));
+    });
+    return { buffer, sampleRate: offline.sampleRate, maxChannelCount: offline.destination?.maxChannelCount ?? 1, compressorUsed };
+  };
+
   const start = async (): Promise<CollectorResult<AudioCollectorValue>> => {
     const myEpoch = ++runEpoch;
     startedAt = nowMs(); released = captured = false; frameAttempts = 0;
@@ -130,29 +172,32 @@ export function createRealtimeAudioCollector(
       OfflineAudioContext?: OfflineAudioCtor; webkitOfflineAudioContext?: OfflineAudioCtor;
     }) : null;
 
-    // Production path (keepStreamAlive === false): prefer non-deprecated OfflineAudioContext (zero hardware stream / autoplay block)
+    // Production path (keepStreamAlive === false): OfflineAudioContext + DynamicsCompressorNode (zero stream lock, high DSP entropy)
     const OfflineCtor = !keepStreamAlive ? (w?.OfflineAudioContext ?? w?.webkitOfflineAudioContext ?? null) : null;
     if (OfflineCtor) {
       try {
-        const offline = new OfflineCtor(1, bufferSize, 44100);
-        const oOsc = offline.createOscillator(); oOsc.type = 'sawtooth'; setParam(oOsc.frequency, frequency, 0);
-        oOsc.connect(offline.destination); oOsc.start(0);
-        const rendered = await new Promise<AudioBuffer>((resolve, reject) => {
-          let settled = false;
-          const finish = (cb: () => void) => {
-            if (settled) return; settled = true; clearTimer('cap');
-            if (resumeRaceResolve === abort) resumeRaceResolve = null;
-            cb();
-          };
-          const abort = () => finish(() => reject(new Error('OfflineAudioContext aborted')));
-          resumeRaceResolve = abort;
-          captureTimer = setTimeout(() => finish(() => reject(new Error('OfflineAudioContext render timeout'))), 1200);
-          Promise.resolve(offline.startRendering()).then((buf) => finish(() => resolve(buf)), (err) => finish(() => reject(err)));
-        });
+        const first = await renderOfflineOnce(OfflineCtor, bufferSize, 1200);
         if (released || myEpoch !== runEpoch) return current;
+        const ch1 = first.buffer.getChannelData(0);
+        const summary1 = summarizeSamples(ch1);
+
+        // Fast second render check detects per-render audio noise poisoning (farbling / anti-detect)
+        let noisePoisoned = false;
+        if (first.compressorUsed) {
+          try {
+            const second = await renderOfflineOnce(OfflineCtor, bufferSize, 400);
+            if (released || myEpoch !== runEpoch) return current;
+            const summary2 = summarizeSamples(second.buffer.getChannelData(0));
+            noisePoisoned = summary2.sliceHash !== summary1.sliceHash || Math.abs(summary2.sampleSum - summary1.sampleSum) > 1e-6;
+          } catch {
+            if (released || myEpoch !== runEpoch) return current;
+          }
+        }
+
         return emitOk(buildMeta({
-          state: 'closed', sampleRate: offline.sampleRate, maxChannelCount: offline.destination?.maxChannelCount ?? 1,
-          ...summarizeSamples(rendered.getChannelData(0)), analyserHash: '', framesCaptured: 1, streamKeptAlive: false
+          state: 'closed', sampleRate: first.sampleRate, maxChannelCount: first.maxChannelCount,
+          ...summary1, analyserHash: '', framesCaptured: 1, streamKeptAlive: false,
+          compressorUsed: first.compressorUsed, noisePoisoned
         }));
       } catch { if (released || myEpoch !== runEpoch) return current; /* fallback to realtime AudioContext below */ }
     }

@@ -1,19 +1,27 @@
-import { SDK_VERSION, type RiskSDK, type XxfModuleFacade } from '../types';
+import { SDK_VERSION, type RiskSDK, type TokenContext, type XxfModuleFacade } from '../types';
 
-type WinXxf = Window & { __xxfModule?: XxfModuleFacade; getXxfToken?: (s?: string) => string; getUidToken?: () => string };
-const ownedMap = new WeakMap<XxfModuleFacade, { xxf?: (s?: string) => string; uid?: () => string }>();
+type WinXxf = Window & { __xxfModule?: XxfModuleFacade; getXxfToken?: (s?: string, ctx?: TokenContext) => string; getUidToken?: () => string };
+const ownedMap = new WeakMap<XxfModuleFacade, { xxf?: (s?: string, ctx?: TokenContext) => string; uid?: () => string }>();
 
 export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): XxfModuleFacade {
   const facade: XxfModuleFacade = {
-    version: SDK_VERSION, getXxfToken: (s) => sdk.getXxfToken(s), getUidToken: () => sdk.getUidToken(),
-    getRiskParams: (s) => sdk.getRiskHeaders(s), getSnapshot: () => sdk.getSnapshot(),
-    resumeAudio: () => sdk.resumeAudio(), releaseAudio: () => sdk.releaseAudio(), destroy: () => sdk.destroy()
+    version: SDK_VERSION,
+    getXxfToken: (s, ctx) => sdk.getXxfToken(s, ctx),
+    getUidToken: () => sdk.getUidToken(),
+    getRiskParams: (s, ctx) => sdk.getRiskHeaders(s, ctx),
+    getCompactHeaders: (s, ctx) => sdk.getCompactHeaders(s, ctx),
+    getSnapshot: () => sdk.getSnapshot(),
+    resetBehavior: () => sdk.resetBehavior(),
+    clearSliderReport: () => sdk.clearSliderReport(),
+    resumeAudio: () => sdk.resumeAudio(),
+    releaseAudio: () => sdk.releaseAudio(),
+    destroy: () => sdk.destroy()
   };
   if (typeof window !== 'undefined') {
     const w = window as WinXxf;
     w.__xxfModule = facade;
     if (mountShortcuts) {
-      const xxf = (s?: string) => sdk.getXxfToken(s), uid = () => sdk.getUidToken();
+      const xxf = (s?: string, ctx?: TokenContext) => sdk.getXxfToken(s, ctx), uid = () => sdk.getUidToken();
       w.getXxfToken = xxf; w.getUidToken = uid;
       ownedMap.set(facade, { xxf, uid });
     } else ownedMap.set(facade, {});

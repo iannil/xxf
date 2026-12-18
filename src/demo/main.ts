@@ -37,7 +37,7 @@ const renderHeader = () => {
 
 const renderAll = (snap: RiskSnapshot) => {
   const t = getCopy();
-  renderVerdictBar(verdictSlot, snap, t);
+  renderVerdictBar(verdictSlot, snap, t, () => { sdk.resetBehavior(); tokenControls.refresh(); });
   renderAudioBar(audioSlot, snap, { onResume: () => { void sdk.resumeAudio(); }, onRelease: () => { void sdk.releaseAudio(); }, onReinit: () => { void startSdk(true); } }, t);
   renderCollectorGrid(gridSlot, snap, t);
 };

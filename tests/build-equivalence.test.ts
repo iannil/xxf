@@ -55,19 +55,24 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
     symlinkSync(ROOT, resolve(tmpConsumer, 'node_modules/xxf-risk-sdk'));
     writeFileSync(
       resolve(tmpConsumer, 'consumer.mts'),
-      `import { createRiskSDK, decodeToken, decodeTokenAsync, type DecodedToken } from 'xxf-risk-sdk';\n` +
-      `const p: Promise<DecodedToken> = decodeTokenAsync('XXF1!abc', 'k', { consumeNonce: async () => true });\n` +
+      `import { createRiskSDK, decodeToken, decodeTokenAsync, verifyRiskHeaders, evaluateRisk, type DecodedToken, type VerifiedRiskHeaders, type RiskPolicy } from 'xxf-risk-sdk';\n` +
+      `const p: Promise<DecodedToken> = decodeTokenAsync('XXF1!abc', ['k2', 'k1'], { expectedScene: 'login', consumeNonce: async () => true });\n` +
+      `const pol: RiskPolicy = { botThreshold: 45, weights: { 'xcol.software_webgl': 25 } };\n` +
+      `const v: Promise<VerifiedRiskHeaders> = verifyRiskHeaders({ 'xxf-ua': 'XXF1!abc' }, { k1: 'k1' }, { policy: pol });\n` +
+      `const ev = evaluateRisk({ behavior: { clicks: 0 } }, pol);\n` +
       `// @ts-expect-error verify createRiskSDK is strictly typed (not any)\n` +
       `const bad: number = createRiskSDK;\n` +
-      `export { p, bad, decodeToken };\n`
+      `export { p, v, ev, bad, decodeToken };\n`
     );
     writeFileSync(
       resolve(tmpConsumer, 'consumer.cts'),
-      `import { createRiskSDK, decodeToken, decodeTokenAsync, type DecodedToken } from 'xxf-risk-sdk';\n` +
+      `import { createRiskSDK, decodeToken, decodeTokenAsync, verifyRiskHeaders, evaluateRisk, type DecodedToken, type VerifiedRiskHeaders } from 'xxf-risk-sdk';\n` +
       `const p: Promise<DecodedToken> = decodeTokenAsync('XXF1!abc', 'k', { consumeNonce: async () => true });\n` +
+      `const v: Promise<VerifiedRiskHeaders> = verifyRiskHeaders({ 'xxf-ua': 'XXF1!abc' }, 'k');\n` +
+      `const ev = evaluateRisk({});\n` +
       `// @ts-expect-error verify CJS types are strictly typed (not any)\n` +
       `const bad: number = createRiskSDK;\n` +
-      `export { p, bad, decodeToken };\n`
+      `export { p, v, ev, bad, decodeToken };\n`
     );
     writeFileSync(
       resolve(tmpConsumer, 'tsconfig.json'),
@@ -85,9 +90,13 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
     // Verify ESM runtime exports match expected public API
     const esMod = (await import(pathToFileURL(resolve(ROOT, 'dist/sdk/xxf.es.js')).href)) as Record<string, unknown>;
     for (const sym of [
-      'createRiskSDK', 'installGlobalFacade', 'uninstallGlobalFacade', 'decodeToken', 'decodeTokenAsync',
+      'createRiskSDK', 'installGlobalFacade', 'uninstallGlobalFacade',
+      'evaluateRisk', 'evaluateRiskFromCodes', 'DEFAULT_RISK_POLICY', 'DEFAULT_RISK_WEIGHTS',
+      'REASON_CODE_LABELS', 'formatRiskReason', 'isRiskReasonCode',
+      'decodeToken', 'decodeTokenAsync', 'verifyRiskHeaders',
       'encodeToken', 'DEFAULT_SECRET_KEY', 'hash64', 'hash128', 'crc32', 'fnv1a32',
-      'murmur3_32', 'sha256', 'hmacSha256', 'analyzeSliderTrajectory', 'ALL_COLLECTOR_IDS', 'SDK_VERSION'
+      'murmur3_32', 'sha256', 'hmacSha256', 'analyzeSliderTrajectory', 'reconstructSliderFromCompactTrail',
+      'ALL_COLLECTOR_IDS', 'SDK_VERSION'
     ]) {
       expect(esMod[sym]).toBeDefined();
     }
@@ -98,6 +107,8 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
     expect(typeof cjsMod.createRiskSDK).toBe('function');
     expect(typeof cjsMod.decodeToken).toBe('function');
     expect(typeof cjsMod.decodeTokenAsync).toBe('function');
+    expect(typeof cjsMod.verifyRiskHeaders).toBe('function');
+    expect(typeof cjsMod.evaluateRisk).toBe('function');
     expect(typeof cjsMod.hmacSha256).toBe('function');
 
     // Verify IIFE bundle mounts global XXF object
@@ -120,17 +131,68 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
     expect(existsSync(resolve(ROOT, 'dist/demo', jsMatch![1].slice(1)))).toBe(true);
     expect(existsSync(resolve(ROOT, 'dist/demo', cssMatch![1].slice(1)))).toBe(true);
 
-    // 3. Obfuscated bundle hides sensitive literals, strips decoder, avoids deprecated escape()/eval(), and passes runtime verify
+    // 3. Obfuscated bundle hides sensitive literals & API properties, strips decoder, avoids deprecated escape()/eval(), and passes runtime verify
     const obfCode = readFileSync(resolve(ROOT, 'dist/obfuscated/xxf.min.js'), 'utf8');
     for (const secretLit of [
-      'Unsupported token prefix', 'decodeToken', 'decodeTokenAsync', 'navigator.webdriver === true', 'HeadlessChrome',
-      'XXF1!', 'UID1.', 'BH1!', '__xxf_uid_v1', 'WEBGL_debug_renderer_info', 'cdc_',
-      'Automation globals', 'CDP-like pointermove', 'Slider trajectory synthetic', 'Uniform slider timing',
+      'Unsupported token prefix', 'decodeToken', 'decodeTokenAsync', 'verifyRiskHeaders',
+      'navigator.webdriver === true', 'HeadlessChrome', 'XXF1!', 'UID1.', 'BH1!', '__xxf_uid_v1',
+      'WEBGL_debug_renderer_info', 'cdc_', 'Automation globals', 'CDP-like pointermove',
+      'Slider trajectory synthetic', 'Uniform slider timing',
+      '.webdriver', '.OfflineAudioContext', '.movementX', '.getBoundingClientRect',
       'decodeURIComponent(escape(', 'eval(', 'new Function'
     ]) {
       expect(obfCode.includes(secretLit)).toBe(false);
     }
     execFileSync(process.execPath, [resolve(ROOT, 'scripts/verify-obfuscated.mjs')], { cwd: ROOT, stdio: 'pipe' });
+  }, 30_000);
+
+  it('supports build-time secretKey/appKey/keyId injection into obfuscated bundle without plaintext leakage', async () => {
+    const injectedSecret = 'xxf-ci-build-time-injected-secret-9981';
+    const injectedApp = 'edge-checkout';
+    const injectedKid = 'rot-2026-q4';
+    try {
+      execFileSync(
+        process.execPath,
+        [
+          resolve(ROOT, 'scripts/build.mjs'), 'obfuscated', '--clean',
+          `--secret-key=${injectedSecret}`, `--app-key=${injectedApp}`, `--key-id=${injectedKid}`
+        ],
+        { cwd: ROOT, stdio: 'pipe' }
+      );
+      const obfCode = readFileSync(resolve(ROOT, 'dist/obfuscated/xxf.min.js'), 'utf8');
+      expect(obfCode.includes(injectedSecret)).toBe(false);
+      expect(obfCode.includes(injectedApp)).toBe(false);
+      expect(obfCode.includes(injectedKid)).toBe(false);
+
+      const { verifyRiskHeaders, DEFAULT_SECRET_KEY } = (await import(pathToFileURL(resolve(ROOT, 'dist/sdk/xxf.es.js')).href)) as typeof import('../src/sdk');
+      const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+        url: 'https://shop.example.test/',
+        runScripts: 'dangerously'
+      });
+      try {
+        dom.window.eval(obfCode);
+        const headers = dom.window.__xxfModule.getCompactHeaders('pay', { challenge: 'ch-obf-1' });
+        const withDefault = await verifyRiskHeaders(headers, DEFAULT_SECRET_KEY);
+        expect(withDefault.valid).toBe(false);
+
+        const withInjected = await verifyRiskHeaders(headers, { [injectedKid]: injectedSecret }, {
+          expectedAppKey: injectedApp,
+          expectedScene: 'pay',
+          expectedChallenge: 'ch-obf-1',
+          requireUid: true,
+          requireBehavior: true
+        });
+        expect(withInjected.valid).toBe(true);
+        expect(withInjected.keyId).toBe(injectedKid);
+        expect(withInjected.appKey).toBe(injectedApp);
+      } finally {
+        await dom.window.__xxfModule?.destroy();
+        dom.window.close();
+      }
+    } finally {
+      // Restore default obfuscated bundle for subsequent tests and local workflows
+      execFileSync(process.execPath, [resolve(ROOT, 'scripts/build.mjs'), 'obfuscated', '--clean'], { cwd: ROOT, stdio: 'pipe' });
+    }
   }, 30_000);
 
   it('invalidates content-addressed cache when an output artifact is deleted', () => {
@@ -148,9 +210,10 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
     expect(out3).not.toContain('(cache)');
     expect(existsSync(targetFile)).toBe(true);
 
-    // Switching --legacy flag MUST NOT hit fast-obfuscator cache (and switching back must rebuild fast bundle)
-    const outLegacy = execFileSync(process.execPath, [resolve(ROOT, 'scripts/build.mjs'), 'obfuscated', '--legacy'], { cwd: ROOT, encoding: 'utf8' });
+    // Switching --legacy / --profile=hardened MUST NOT hit fast-obfuscator cache AND must pass runtime verification
+    const outLegacy = execFileSync(process.execPath, [resolve(ROOT, 'scripts/build.mjs'), 'obfuscated', '--profile=hardened'], { cwd: ROOT, encoding: 'utf8' });
     expect(outLegacy).not.toContain('(cache)');
+    execFileSync(process.execPath, [resolve(ROOT, 'scripts/verify-obfuscated.mjs')], { cwd: ROOT, stdio: 'pipe' });
     const outFastAgain = execFileSync(process.execPath, [resolve(ROOT, 'scripts/build.mjs'), 'obfuscated'], { cwd: ROOT, encoding: 'utf8' });
     expect(outFastAgain).not.toContain('(cache)');
   }, 30_000);

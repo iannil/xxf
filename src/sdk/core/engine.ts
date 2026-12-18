@@ -7,13 +7,14 @@ import { DEFAULT_SECRET_KEY, encodeToken } from '../crypto/codec';
 import { hash128, hash64 } from '../crypto/hash';
 import {
   ALL_COLLECTOR_IDS, SDK_VERSION,
-  type AudioCollectorValue, type BehaviorSummary, type CollectorId, type CollectorResult,
-  type RiskHeaders, type RiskSDK, type RiskSDKOptions, type RiskSnapshot, type RiskVerdict,
-  type SliderReport, type XxfModuleFacade
+  type AudioCollectorValue, type CollectorId, type CollectorResult, type CompactRiskHeaders,
+  type RiskHeaders, type RiskSDK, type RiskSDKOptions, type RiskSnapshot,
+  type SliderReport, type TokenContext, type XxfModuleFacade
 } from '../types';
 import { runCollector, type CollectorExecutionOutput } from './collector';
 import { installGlobalFacade, uninstallGlobalFacade } from './facade';
-import { bytesToHex, clamp, cloneValue, randomBytes, safe } from './utils';
+import { evaluateRisk } from './risk';
+import { bytesToHex, cloneValue, randomBytes, safe } from './utils';
 
 const UID_KEY = '__xxf_uid_v1';
 const initCollectors = () => Object.fromEntries(ALL_COLLECTOR_IDS.map((id) => [id, { id, status: 'pending', hash: '', value: null, durationMs: 0 }])) as Record<CollectorId, CollectorResult>;
@@ -28,55 +29,29 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
   const consent = options.consent ?? true;
   const disabled = new Set<CollectorId>(options.disabledCollectors ?? []);
   const appKey = options.appKey ?? 'xxf-demo', secretKey = options.secretKey ?? DEFAULT_SECRET_KEY;
+  const keyId = options.keyId;
+  const compactTokenReasons = options.compactTokenReasons ?? isProd;
+  const sliderFreshnessMs = options.sliderFreshnessMs;
   const autoMountFacade = options.autoMountFacade ?? true, mountGlobalShortcuts = options.mountGlobalShortcuts ?? true;
   const persistUid = consent && (options.persistUid ?? true), asyncTimeoutMs = options.asyncTimeoutMs ?? 1500;
   const enableCdpProbe = options.enableCdpConsoleProbe ?? !isProd;
+  const enableIframeProbe = options.enableIframeProbe ?? false;
   const audioOpts = { keepStreamAlive: !isProd, ...(options.audio ?? {}) };
 
   let collectors = initCollectors(), audioCtrl: AudioCollectorController | null = null, mountedFacade: XxfModuleFacade | null = null;
-  let initialized = false, epoch = 0, lastSlider: SliderReport | null = null, readyPromise: Promise<RiskSnapshot> | null = null;
+  let initialized = false, epoch = 0, lastSlider: SliderReport | null = null, lastSliderAt = 0;
+  let readyPromise: Promise<RiskSnapshot> | null = null;
   let persistedUid: string | null = persistUid ? readUid() : null;
   const listeners = new Set<(s: RiskSnapshot) => void>();
 
   const seedOf = (ids: readonly CollectorId[]) => ids.map((id) => `${id}:${collectors[id].hash || collectors[id].status}`).join('|');
 
-  const computeVerdict = (b: BehaviorSummary): RiskVerdict => {
-    let score = 0;
-    const reasons: string[] = [];
-    const add = (cond: boolean, pts: number, msg: string) => { if (cond) { score += pts; reasons.push(msg); } };
-
-    const f = (collectors.automation.value as AutomationFingerprint | null)?.flags;
-    if (f) {
-      add(f.webdriver, 45, 'navigator.webdriver === true');
-      add(f.headlessUa, 40, 'Headless / automation User-Agent');
-      add(f.automationGlobals.length > 0, 45, `Automation globals: ${f.automationGlobals.join(', ')}`);
-      add(f.cdpRuntimeDetected, 45, 'CDP Runtime.enable side-channel triggered');
-      add(f.zeroOuterSize, 25, 'Zero outer window dimensions');
-      add(f.nativeToStringTampered, 30, 'Function.prototype.toString tampered');
-      add(f.coarsePerformanceClock, 5, 'Coarse performance.now() clock');
+  const getActiveSlider = (): SliderReport | null => {
+    if (!lastSlider) return null;
+    if (typeof sliderFreshnessMs === 'number' && sliderFreshnessMs > 0 && Date.now() - lastSliderAt > sliderFreshnessMs) {
+      return null;
     }
-
-    add(b.totalEvents >= 3 && b.trustedRatio < 0.5, 35, `Untrusted synthetic DOM events (${Math.round(b.trustedRatio * 100)}% trusted)`);
-    add(b.teleportCount > 0, Math.min(40, b.teleportCount * 22), `Cursor teleported without path (${b.teleportCount}x)`);
-    add(b.clickWithoutApproachCount >= 2, 30, `Clicks without pointer approach (${b.clickWithoutApproachCount}x)`);
-    add(b.clickWithoutApproachCount === 1, 18, 'Clicked without prior pointer approach (1x)');
-    add(b.clicks >= 2 && b.centerClickRatio >= 0.6, 28, `Exact element-center clicks (${b.centerClickCount}/${b.clicks})`);
-    add(b.rawPointerMoves >= 8 && b.zeroMovementRatio >= 0.75, 30, `CDP-like pointermove: movementX/Y=0 (${Math.round(b.zeroMovementRatio * 100)}%)`);
-
-    if (lastSlider) {
-      const s = lastSlider;
-      let anomalyPts = 0;
-      const addAnom = (cond: boolean, pts: number, msg: string) => { if (cond) { anomalyPts += pts; add(true, pts, msg); } };
-      addAnom(s.anomalies.includes('uniform-dt-cadence'), 20, `Uniform slider timing interval (dtCv=${s.dtCv})`);
-      addAnom(s.anomalies.includes('zero-movement-delta'), 20, 'Slider drag missing hardware movementX/Y');
-      addAnom(s.anomalies.includes('no-approach-before-drag'), 15, 'Slider grabbed without pointer approach');
-      if (s.humanScore < 45) {
-        const detail = s.anomalies.length ? `: ${s.anomalies.join(', ')}` : '';
-        add(true, Math.max(0, 30 - anomalyPts), `Slider trajectory synthetic (${s.humanScore}/100${detail})`);
-      }
-    }
-    const botScore = clamp(Math.round(score), 0, 100);
-    return { label: botScore >= 50 ? 'BOT_OR_AI' : botScore >= 25 ? 'SUSPICIOUS' : 'HUMAN', botScore, reasons };
+    return lastSlider;
   };
 
   let tracker!: ReturnType<typeof createBehaviorTracker>;
@@ -86,28 +61,39 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       writeUid(uid); persistedUid = readUid() ?? uid;
     }
     const behavior = tracker.getSummary();
+    const activeSlider = getActiveSlider();
     return {
       version: SDK_VERSION, appKey, initialized, updatedAt: Date.now(), uid, persistedUid,
       compositeHash: hash64(seedOf(ALL_COLLECTOR_IDS)),
       automationMask: (collectors.automation.value as AutomationFingerprint | null)?.riskMask ?? 0,
-      verdict: computeVerdict(behavior),
+      verdict: evaluateRisk({ collectors, behavior, slider: activeSlider }, options.policy),
       collectors: Object.fromEntries(ALL_COLLECTOR_IDS.map((id) => [id, cloneValue(collectors[id])])) as Record<CollectorId, CollectorResult>,
-      behavior, lastSlider: lastSlider ? cloneValue(lastSlider) : null
+      behavior, lastSlider: activeSlider ? cloneValue(activeSlider) : null
     };
   };
 
   const notify = () => { const snap = buildSnapshot(); for (const fn of listeners) safe(() => fn(snap)); };
   tracker = createBehaviorTracker(() => { if (initialized) notify(); });
 
-  const getXxfToken = (scene = 'default'): string => {
+  const getXxfToken = (scene = 'default', context?: TokenContext): string => {
     const s = buildSnapshot(), av = s.collectors.audio.value as AudioCollectorValue | null, { behavior: b, lastSlider: sl } = s;
     return encodeToken('XXF', {
       v: 1, app: appKey, sc: scene, ts: Date.now(), nc: bytesToHex(randomBytes(16)),
+      ...(keyId ? { kid: keyId } : {}),
+      ...(context?.challenge ? { ch: context.challenge } : {}),
+      ...(context?.bind ? { bd: context.bind } : {}),
       uid: s.uid, au: av?.state ?? s.collectors.audio.status, am: s.automationMask,
-      bs: s.verdict.botScore, vl: s.verdict.label, br: s.verdict.reasons,
+      bs: s.verdict.botScore, vl: s.verdict.label,
+      br: compactTokenReasons ? s.verdict.codes : s.verdict.reasons,
+      ...(compactTokenReasons ? {} : { bc: s.verdict.codes }),
       fp: Object.fromEntries(ALL_COLLECTOR_IDS.map((id) => [id, s.collectors[id].hash])),
       st: Object.fromEntries(ALL_COLLECTOR_IDS.map((id) => [id, s.collectors[id].status])),
-      bh: { dw: b.dwellMs, mv: b.pointerMoves, ck: b.clicks, kp: b.keyPresses, tr: b.trustedRatio, pe: b.pointerEntropy, tp: b.teleportCount, na: b.clickWithoutApproachCount, cc: b.centerClickRatio, zm: b.zeroMovementRatio },
+      bh: {
+        dw: b.dwellMs, mv: b.pointerMoves, ck: b.clicks, kp: b.keyPresses, tr: b.trustedRatio,
+        pe: b.pointerEntropy, tp: b.teleportCount, na: b.clickWithoutApproachCount,
+        cc: b.centerClickRatio, zm: b.zeroMovementRatio, sh: b.shortHoldClickCount,
+        kh: b.keyHoldAvgMs, kc: b.keyIntervalCv, si: b.syntheticInputCount
+      },
       sl: sl ? { ok: sl.completed, ms: sl.durationMs, hs: sl.humanScore, yd: sl.yDeviationStd, ln: sl.linearity, dtCv: sl.dtCv, an: sl.anomalies } : null
     }, secretKey);
   };
@@ -115,25 +101,57 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
   const getUidToken = (): string => {
     const s = buildSnapshot();
     const fpCount = col.STABLE_UID_COLLECTORS.filter((id) => s.collectors[id].status === 'ok').length;
-    return encodeToken('UID', { v: 1, uid: s.uid, fpCount, ...(s.persistedUid ? { persistedUid: s.persistedUid } : {}) }, secretKey);
+    return encodeToken('UID', {
+      v: 1, uid: s.uid, fpCount,
+      ...(s.persistedUid ? { persistedUid: s.persistedUid } : {}),
+      ...(keyId ? { kid: keyId } : {})
+    }, secretKey);
   };
 
-  const getBhToken = (scene = 'default'): string => {
+  const getBhToken = (scene = 'default', context?: TokenContext): string => {
     const s = buildSnapshot();
     const sl = s.lastSlider ? (({ pointCount: _pc, points: _pts, ...rest }) => rest)(s.lastSlider) : null;
-    return encodeToken('BH', { v: 1, ts: Date.now(), nc: bytesToHex(randomBytes(16)), sc: scene, vd: s.verdict, bh: s.behavior, sl }, secretKey);
+    const vd = compactTokenReasons
+      ? { label: s.verdict.label, botScore: s.verdict.botScore, codes: s.verdict.codes, reasons: s.verdict.codes }
+      : s.verdict;
+    return encodeToken('BH', {
+      v: 1, ts: Date.now(), nc: bytesToHex(randomBytes(16)), sc: scene,
+      ...(keyId ? { kid: keyId } : {}),
+      ...(context?.challenge ? { ch: context.challenge } : {}),
+      ...(context?.bind ? { bd: context.bind } : {}),
+      vd, bh: s.behavior, sl
+    }, secretKey);
   };
 
-  const getRiskHeaders = (scene = 'default'): RiskHeaders => {
-    const t = getXxfToken(scene);
-    return { 'xxf-ua': t, 'xxf-bh': getBhToken(scene), 'xxf-uid': getUidToken(), 'xxf-token': t };
+  const getCompactHeaders = (scene = 'default', context?: TokenContext): CompactRiskHeaders => ({
+    'xxf-ua': getXxfToken(scene, context),
+    'xxf-bh': getBhToken(scene, context),
+    'xxf-uid': getUidToken()
+  });
+
+  const getRiskHeaders = (scene = 'default', context?: TokenContext): RiskHeaders => {
+    const compact = getCompactHeaders(scene, context);
+    return { ...compact, 'xxf-token': compact['xxf-ua'] };
+  };
+
+  const attachHeaders = (init: RequestInit = {}, scene = 'default', context?: TokenContext): RequestInit => {
+    const compact = getCompactHeaders(scene, context);
+    if (typeof Headers !== 'undefined') {
+      const merged = new Headers(init.headers);
+      merged.set('xxf-ua', compact['xxf-ua']);
+      merged.set('xxf-bh', compact['xxf-bh']);
+      merged.set('xxf-uid', compact['xxf-uid']);
+      return { ...init, headers: merged };
+    }
+    const prev = init.headers && typeof init.headers === 'object' && !Array.isArray(init.headers) ? (init.headers as Record<string, string>) : {};
+    return { ...init, headers: { ...prev, ...compact } };
   };
 
   const sdk: RiskSDK = {
     init() {
       if (initialized) return sdk;
       const curEpoch = ++epoch;
-      collectors = initCollectors(); lastSlider = null; persistedUid = persistUid ? readUid() : null; initialized = true;
+      collectors = initCollectors(); lastSlider = null; lastSliderAt = 0; persistedUid = persistUid ? readUid() : null; initialized = true;
       tracker.reset(); tracker.start();
       if (autoMountFacade) mountedFacade = installGlobalFacade(sdk, mountGlobalShortcuts);
 
@@ -142,7 +160,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       const specs: Array<[CollectorId, () => Promise<CollectorExecutionOutput<unknown>> | CollectorExecutionOutput<unknown>]> = [
         ['navigator', col.collectNavigator], ['screen', col.collectScreen], ['canvas', col.collectCanvas], ['webgl', col.collectWebGL],
         ['fonts', col.collectFonts], ['plugins', col.collectPlugins], ['mediaCodecs', col.collectMediaCodecs],
-        ['automation', () => col.collectAutomation(enableCdpProbe)], ['webrtc', () => col.collectWebRTC(options.webrtc?.iceServers)], ['mediaDevices', col.collectMediaDevices]
+        ['automation', () => col.collectAutomation(enableCdpProbe, enableIframeProbe)], ['webrtc', () => col.collectWebRTC(options.webrtc?.iceServers)], ['mediaDevices', col.collectMediaDevices]
       ];
       const tasks = specs.map(([id, fn]) =>
         !consent ? skip(id, 'Consent required') : disabled.has(id) ? skip(id, 'Disabled by configuration') : runCollector(id, fn, asyncTimeoutMs).then(onDone)
@@ -165,12 +183,26 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
 
     getSnapshot: buildSnapshot,
     subscribe: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
-    getXxfToken, getUidToken, getRiskHeaders,
+    getXxfToken, getUidToken, getRiskHeaders, getCompactHeaders, attachHeaders,
     createSliderSession: (target) => {
       const sessionEpoch = epoch;
-      return buildSliderSession(target, (r) => { if (initialized && sessionEpoch === epoch) { lastSlider = r; notify(); } }, (x, y) => tracker.isRecentTouch() || tracker.hasRecentApproach(x, y));
+      return buildSliderSession(target, (r) => {
+        if (initialized && sessionEpoch === epoch) { lastSlider = r; lastSliderAt = Date.now(); notify(); }
+      }, (x, y) => tracker.isRecentTouch() || tracker.hasRecentApproach(x, y));
     },
-    getLastSliderReport: () => (lastSlider ? cloneValue(lastSlider) : null),
+    getLastSliderReport: () => {
+      const s = getActiveSlider();
+      return s ? cloneValue(s) : null;
+    },
+    resetBehavior() {
+      tracker.reset();
+      lastSlider = null; lastSliderAt = 0;
+      if (initialized) notify();
+    },
+    clearSliderReport() {
+      lastSlider = null; lastSliderAt = 0;
+      if (initialized) notify();
+    },
     resumeAudio: async () => (audioCtrl ? audioCtrl.resume() : 'unsupported'),
     releaseAudio: async () => { await audioCtrl?.release(); },
 
