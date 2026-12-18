@@ -342,6 +342,44 @@ async function runCdpAgent({ browser, url }) {
   return r;
 }
 
+async function runComputerUse({ browser, url }) {
+  const { context, page } = await openHarness(browser, url);
+  const cdp = await context.newCDPSession(page);
+  const c = centers().btn;
+  // interpolated linear approach (OS-agent style glide), 25 steps @12ms
+  const from = { x: 40, y: 40 };
+  for (let i = 1; i <= 25; i++) {
+    await cdpMove(cdp, from.x + (c.x - from.x) * (i / 25), from.y + (c.y - from.y) * (i / 25));
+    await sleep(12);
+  }
+  await sleep(60); // brief hover — below reading-pause exemption
+  await cdpClick(cdp, c.x, c.y, { holdMs: 3 }); // <=5ms OS-agent hold
+  // warp to slider thumb, then uniform-dt linear drag
+  const t = centers().thumb;
+  await cdpMove(cdp, t.x, t.y);
+  const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
+  const pts = Array.from({ length: 31 }, (_, i) => ({ x: t.x + (usable * i) / 30, y: t.y }));
+  await cdpDrag(cdp, pts, () => 16);
+  await waitBehaviorStable(page);
+  const r = await snapshotOf(page);
+  await context.close();
+  return r;
+}
+
+async function runFormFiller({ browser, url }) {
+  const { context, page } = await openHarness(browser, url);
+  await page.fill('#rt-form-name', 'agent@dev.io'); // CDP synthetic-input path
+  const cdp = await context.newCDPSession(page);
+  const m = centers().mail;
+  await cdpMove(cdp, m.x, m.y);
+  await cdpClick(cdp, m.x, m.y, { holdMs: 0 });
+  await cdpKeyRun(cdp, 'agent@dev.io', { holdMsFn: () => 0, gapMsFn: () => 28 }); // zero hold, uniform cadence
+  await waitBehaviorStable(page);
+  const r = await snapshotOf(page);
+  await context.close();
+  return r;
+}
+
 SCENARIOS.push(
   {
     id: 'raw-playwright',
@@ -372,6 +410,29 @@ SCENARIOS.push(
       softCodes: []
     },
     run: runCdpAgent
+  }
+);
+
+SCENARIOS.push(
+  {
+    id: 'computer-use',
+    spec: {
+      expectedVerdict: { atLeast: 'SUSPICIOUS' },
+      // calibrated 2026-12-19
+      requiredCodes: ['bh.low_pointer_entropy'],
+      softCodes: []
+    },
+    run: runComputerUse
+  },
+  {
+    id: 'form-filler',
+    spec: {
+      expectedVerdict: { atLeast: 'SUSPICIOUS' },
+      // calibrated 2026-12-19
+      requiredCodes: ['bh.uniform_key_cadence'],
+      softCodes: []
+    },
+    run: runFormFiller
   }
 );
 
