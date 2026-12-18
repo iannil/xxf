@@ -262,6 +262,119 @@ export function addTremor(pts, rng, { freqHz = 9, ampPx = 1.5, walkPx = 2, dtMs 
 
 export const SCENARIOS = [];
 
+async function openHarness(browser, url) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => window.__RT_API__.waitSettled());
+  return { context, page };
+}
+
+async function snapshotOf(page) {
+  const s = await page.evaluate(() => window.__RT_API__.getSnapshot());
+  return { label: s.verdict.label, botScore: s.verdict.botScore, codes: s.verdict.codes, behavior: s.behavior };
+}
+
+async function teleportClickPair(page, c) {
+  await page.mouse.move(c.x, c.y); await page.mouse.down(); await page.mouse.up();
+  await page.mouse.move(c.x, c.y); await page.mouse.down(); await page.mouse.up();
+}
+
+async function runRawPlaywright({ browser, url }) {
+  const { context, page } = await openHarness(browser, url);
+  const c = centers().btn;
+  await teleportClickPair(page, c);
+  await page.fill('#rt-form-name', 'raw-playwright-bot');
+  // far hop (btn center -> scroll center, ~364px) so the >320px teleport rule can engage
+  await page.mouse.move(230, 500); await page.mouse.down(); await page.mouse.up();
+  await waitBehaviorStable(page);
+  const r = await snapshotOf(page);
+  await context.close();
+  return r;
+}
+
+const STEALTH_INIT = () => {
+  const patch = (obj, prop, value) => Object.defineProperty(obj, prop, { get: () => value, configurable: true });
+  patch(Navigator.prototype, 'webdriver', undefined);
+  window.chrome = { runtime: {}, loadTimes: () => ({}), csi: () => ({}) };
+  patch(Navigator.prototype, 'languages', ['en-US', 'en']);
+  patch(Navigator.prototype, 'plugins', { length: 5, 0: {}, 1: {}, 2: {}, 3: {}, 4: {}, item: () => ({}) });
+  const getParameter = WebGLRenderingContext.prototype.getParameter;
+  WebGLRenderingContext.prototype.getParameter = function (p) {
+    if (p === 37445) return 'Intel Inc.';
+    if (p === 37446) return 'Intel Iris OpenGL Engine';
+    return getParameter.call(this, p);
+  };
+  const origToString = Function.prototype.toString;
+  Function.prototype.toString = function () {
+    if (this === Function.prototype.toString) return 'function toString() { [native code] }';
+    if (this === WebGLRenderingContext.prototype.getParameter) return 'function getParameter() { [native code] }';
+    return origToString.call(this);
+  };
+};
+
+async function runStealthPatched({ browser, url }) {
+  const context = await browser.newContext();
+  await context.addInitScript(STEALTH_INIT);
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => window.__RT_API__.waitSettled());
+  const c = centers().btn;
+  await teleportClickPair(page, c);
+  await page.mouse.wheel(0, 120);
+  await waitBehaviorStable(page);
+  const r = await snapshotOf(page);
+  await context.close();
+  return r;
+}
+
+async function runCdpAgent({ browser, url }) {
+  const { context, page } = await openHarness(browser, url);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Runtime.enable');
+  const c = centers().btn;
+  await cdpMove(cdp, c.x, c.y);
+  await cdpClick(cdp, c.x, c.y, { holdMs: 0 });
+  await cdpClick(cdp, c.x, c.y, { holdMs: 0 });
+  await waitBehaviorStable(page);
+  const r = await snapshotOf(page);
+  await context.close();
+  return r;
+}
+
+SCENARIOS.push(
+  {
+    id: 'raw-playwright',
+    spec: {
+      expectedVerdict: { atLeast: 'BOT_OR_AI' },
+      // calibrated 2026-12-19
+      requiredCodes: ['auto.webdriver', 'bh.center_clicks'],
+      softCodes: ['bh.short_click_hold']
+    },
+    run: runRawPlaywright
+  },
+  {
+    id: 'stealth-patched',
+    spec: {
+      expectedVerdict: { atLeast: 'SUSPICIOUS' },
+      // calibrated 2026-12-19
+      requiredCodes: ['bh.center_clicks'],
+      softCodes: []
+    },
+    run: runStealthPatched
+  },
+  {
+    id: 'cdp-agent',
+    spec: {
+      expectedVerdict: { atLeast: 'BOT_OR_AI' },
+      // calibrated 2026-12-19
+      requiredCodes: ['bh.center_clicks'],
+      softCodes: []
+    },
+    run: runCdpAgent
+  }
+);
+
 // ---------- 5. entrypoint ----------
 
 // Carried from the Task 1 review: verdictMeets is fail-open on the threshold
@@ -298,7 +411,16 @@ export async function main() {
       console.log('[xxf-redteam] smoke: label=%s botScore=%s codes=%j', snap.verdict.label, snap.verdict.botScore, snap.verdict.codes);
       await context.close();
     }
-    // scenario iteration + assertions land in Task 8
+    for (const sc of SCENARIOS) {
+      const observed = await sc.run({ browser, url });
+      const verdict = checkScenario(sc.spec, observed);
+      // sanctioned deviation from the brief (controller Ruling 3): Node's console.log
+      // lacks printf width flags, so the format string uses plain %s/%j separators.
+      console.log('[xxf-redteam] scenario=%s label=%s score=%s pass=%s codes=%j soft=%j',
+        sc.id, observed.label, observed.botScore, verdict.pass, observed.codes, verdict.soft);
+      if (!verdict.pass) console.log('  failures:', verdict.failures);
+    }
+    // full orchestration (CI entrypoint, exit codes, summaries) lands in Task 8
   } finally {
     await browser.close();
     server.close();
