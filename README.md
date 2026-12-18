@@ -14,7 +14,7 @@ English | [简体中文](./README.zh-CN.md)
 
 ![XXF v1.1 Risk Lab catching a white-noise slider bot and verifying signed risk headers](./assets/demo-preview.png)
 
-Classic anti-bot scripts check `navigator.webdriver` and miss stealth AI browser agents running in real Chromium WebViews. **XXF (小旋风)** pairs 11 fault-isolated device probes with cross-collector consistency checks and cursor/slider kinematics, then signs `XXF1!` / `BH1!` / `UID1.` headers verified server-side with **zero third-party runtime dependencies**. Built for teams protecting login, checkout, and API endpoints without SaaS vendor lock-in.
+Classic anti-bot scripts check `navigator.webdriver` and miss stealth AI browser agents running in real Chromium WebViews. **XXF (小旋风)** pairs 11 fault-isolated device probes with cross-collector consistency checks and cursor/slider kinematics, then signs `XXF1!` / `BH1!` / `UID1.` headers verified server-side with **zero third-party runtime dependencies**. Built for teams protecting login, checkout, and API endpoints without SaaS vendor lock-in. The detection engine is continuously red-teamed in CI with real Playwright/CDP automation — raw, stealth-patched, and humanized-bezier agents — so `100% TPR` is measured against live attack tooling, not only synthetic replays.
 
 ---
 
@@ -134,6 +134,7 @@ Self-reported measurements on **2026-12-18** (Node 24 / Apple Silicon & GitHub A
 | **Bundle size (gzip)** | `18.8 kB` browser ESM · `22.6 kB` full IIFE · `23.7 kB` obfuscated | `npm run build:all` |
 | **Unit, PBT, 500-drag fuzz & invariants** | `14` files / `108` passing (Node 20, 22, 24) | `npm test` |
 | **Adversarial TPR / FPR matrix** | `0.0% FPR` (`0/7` benign) · `100.0% TPR` (`8/8` attacks) | `npm run bench:detection` |
+| **Real red-team matrix (live Playwright/CDP)** | 6 attack scenarios flagged · humanized-bezier control: `0` behavioral codes | `npm run redteam:browsers` |
 | **Cross-browser E2E** (desktop + mobile touch) | `21/21` checks on Chromium, Firefox & WebKit (`0` hover false positives) | `npm run e2e:browsers` |
 
 ---
