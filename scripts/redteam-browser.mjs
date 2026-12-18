@@ -224,7 +224,7 @@ export async function cdpWheel(cdp, x, y, deltaY) {
 export function bezierPath(p0, p1, { segments = 24, overshootPx = 0, rng = Math.random } = {}) {
   const dx = p1.x - p0.x, dy = p1.y - p0.y;
   const dist = Math.hypot(dx, dy) || 1;
-  const nx = dy / dist, ny = dx / dist; // perpendicular unit
+  const nx = dy / dist, ny = -dx / dist; // perpendicular unit
   const c1 = { x: p0.x + dx * 0.3 + nx * dist * 0.12 * (rng() - 0.5), y: p0.y + dy * 0.3 + ny * dist * 0.12 * (rng() - 0.5) };
   const c2 = { x: p0.x + dx * 0.7 + nx * dist * 0.18 * (rng() - 0.5), y: p0.y + dy * 0.7 + ny * dist * 0.18 * (rng() - 0.5) };
   const end = overshootPx > 0 ? { x: p1.x + (dx / dist) * overshootPx, y: p1.y + (dy / dist) * overshootPx } : p1;
