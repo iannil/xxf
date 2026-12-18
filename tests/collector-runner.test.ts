@@ -33,4 +33,35 @@ describe('core/collector runner', () => {
     expect(res.value).toBeNull();
     expect(res.error).toMatch(/timeout/i);
   });
+
+  it('catches async rejections before timeout and ignores late rejections after timeout', async () => {
+    const earlyErr = await runCollector(
+      'webrtc',
+      () => Promise.reject(new Error('early async failure')),
+      50
+    );
+    expect(earlyErr.status).toBe('error');
+    expect(earlyErr.error).toContain('early async failure');
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const timedOut = await runCollector(
+        'webrtc',
+        () =>
+          new Promise<never>((_, reject) => {
+            setTimeout(() => reject(new Error('late rejection after timeout')), 25);
+          }),
+        10
+      );
+      expect(timedOut.status).toBe('timeout');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });

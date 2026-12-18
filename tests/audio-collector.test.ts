@@ -283,4 +283,78 @@ describe('collectors/audio (realtime fireyejs chain)', () => {
     expect(res.status).toBe('unsupported');
     expect(res.value).toBeNull();
   });
+
+  it('preserves closed state if release() is called while initial ctx.resume() is pending', async () => {
+    const graph = installMockAudioContext('suspended');
+    let resolveResume!: () => void;
+    (window.AudioContext as unknown as { prototype: { resume: () => Promise<void> } }).prototype.resume =
+      () =>
+        new Promise<void>((resolve) => {
+          resolveResume = resolve;
+        });
+
+    const statuses: string[] = [];
+    const controller = createRealtimeAudioCollector({}, (res) => {
+      statuses.push(res.status);
+    });
+
+    const startPromise = controller.start();
+    await controller.release();
+    resolveResume();
+
+    const startResult = await startPromise;
+    expect(graph.closedCount).toBe(1);
+    expect(startResult.status).not.toBe('error');
+    expect(startResult.value?.state).toBe('closed');
+    expect(controller.getResult().value?.state).toBe('closed');
+    expect(statuses).not.toContain('error');
+  });
+
+  it('cleans up prior AudioContext when start() is called again', async () => {
+    const graph = installMockAudioContext('running');
+    const controller = createRealtimeAudioCollector();
+
+    const p1 = controller.start();
+    graph.triggerProcess(new Float32Array(4096).fill(0.5));
+    await p1;
+    expect(graph.closedCount).toBe(0);
+
+    const p2 = controller.start();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(graph.closedCount).toBe(1);
+    expect(graph.oscStopped).toBe(true);
+    graph.state = 'running';
+
+    graph.triggerProcess(new Float32Array(4096).fill(0.25));
+    const r2 = await p2;
+    expect(r2.status).toBe('ok');
+
+    await controller.release();
+    expect(graph.closedCount).toBe(2);
+  });
+
+  it('tears down partially initialized nodes and closes AudioContext on setup error without overwriting error status', async () => {
+    const graph = installMockAudioContext('running');
+    Object.defineProperty(
+      (window.AudioContext as unknown as { prototype: Record<string, unknown> }).prototype,
+      'createScriptProcessor',
+      { configurable: true, writable: true, value: undefined }
+    );
+
+    const emitted: Array<{ status: string; state?: string | null }> = [];
+    const controller = createRealtimeAudioCollector({}, (res) => {
+      emitted.push({ status: res.status, state: res.value?.state ?? null });
+    });
+
+    const res = await controller.start();
+    expect(res.status).toBe('error');
+    expect(res.value).toBeNull();
+    expect(res.error).toContain('ScriptProcessorNode unavailable');
+    expect(graph.closedCount).toBe(1);
+    expect(graph.disconnectedNodes).toEqual(expect.arrayContaining(['oscillator', 'analyser']));
+    expect(controller.getResult().status).toBe('error');
+    expect(emitted[emitted.length - 1]).toEqual({ status: 'error', state: null });
+  });
 });

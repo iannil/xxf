@@ -36,6 +36,8 @@ export async function runCollector<T>(
 
   try {
     const execPromise = Promise.resolve().then(() => fn());
+    // Attach no-op catch so a late rejection after timeout does not trigger unhandledRejection
+    void execPromise.catch(() => {});
     const timeoutPromise = new Promise<CollectorExecutionOutput<T>>((resolve) => {
       timer = setTimeout(() => {
         resolve({

@@ -210,12 +210,91 @@ export function createRealtimeAudioCollector(
     }
   };
 
+  const teardownResources = async (emitClosedUpdate: boolean): Promise<void> => {
+    clearCaptureTimer();
+    unbindGestureResume();
+
+    if (pendingResolve) {
+      const done = pendingResolve;
+      pendingResolve = null;
+      done(currentResult);
+    }
+
+    if (processor) {
+      processor.onaudioprocess = null;
+      try {
+        processor.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      processor = null;
+    }
+    if (oscillator) {
+      try {
+        oscillator.stop();
+      } catch {
+        // Ignore if already stopped
+      }
+      try {
+        oscillator.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      oscillator = null;
+    }
+    if (analyser) {
+      try {
+        analyser.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      analyser = null;
+    }
+    if (gainNode) {
+      try {
+        gainNode.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      gainNode = null;
+    }
+    if (ctx) {
+      const activeCtx = ctx;
+      const closedValue = emitClosedUpdate
+        ? buildMetadata({ state: 'closed', streamKeptAlive: false })
+        : null;
+      ctx = null;
+      if (activeCtx.state !== 'closed' && typeof activeCtx.close === 'function') {
+        try {
+          await activeCtx.close();
+        } catch {
+          // Ignore close error
+        }
+      }
+      if (closedValue) {
+        emit({
+          ...currentResult,
+          value: closedValue
+        });
+      }
+    }
+  };
+
   const start = async (): Promise<CollectorResult<AudioCollectorValue>> => {
     startedAt = nowMs();
     released = false;
     captured = false;
     frameAttempts = 0;
-    clearCaptureTimer();
+    if (ctx || processor || oscillator || analyser || gainNode || pendingResolve) {
+      await teardownResources(false);
+    } else {
+      clearCaptureTimer();
+      unbindGestureResume();
+    }
+
+    if (released) {
+      return currentResult;
+    }
 
     const AudioContextCtor = getAudioContextCtor();
     if (!AudioContextCtor) {
@@ -289,6 +368,10 @@ export function createRealtimeAudioCollector(
         }
       }
 
+      if (!ctx || released) {
+        return currentResult;
+      }
+
       if (ctx.state === 'suspended') {
         bindGestureResume();
         const waiting: CollectorResult<AudioCollectorValue> = {
@@ -331,6 +414,10 @@ export function createRealtimeAudioCollector(
         }, 1200);
       });
     } catch (err) {
+      await teardownResources(false);
+      if (released) {
+        return currentResult;
+      }
       const failed: CollectorResult<AudioCollectorValue> = {
         id: 'audio',
         status: 'error',
@@ -365,67 +452,7 @@ export function createRealtimeAudioCollector(
 
   const release = async (): Promise<void> => {
     released = true;
-    clearCaptureTimer();
-    unbindGestureResume();
-
-    if (pendingResolve) {
-      const done = pendingResolve;
-      pendingResolve = null;
-      done(currentResult);
-    }
-
-    if (processor) {
-      processor.onaudioprocess = null;
-      try {
-        processor.disconnect();
-      } catch {
-        // Ignore disconnect error
-      }
-      processor = null;
-    }
-    if (oscillator) {
-      try {
-        oscillator.stop();
-      } catch {
-        // Ignore if already stopped
-      }
-      try {
-        oscillator.disconnect();
-      } catch {
-        // Ignore disconnect error
-      }
-      oscillator = null;
-    }
-    if (analyser) {
-      try {
-        analyser.disconnect();
-      } catch {
-        // Ignore disconnect error
-      }
-      analyser = null;
-    }
-    if (gainNode) {
-      try {
-        gainNode.disconnect();
-      } catch {
-        // Ignore disconnect error
-      }
-      gainNode = null;
-    }
-    if (ctx) {
-      if (ctx.state !== 'closed' && typeof ctx.close === 'function') {
-        try {
-          await ctx.close();
-        } catch {
-          // Ignore close error
-        }
-      }
-      emit({
-        ...currentResult,
-        value: buildMetadata({ state: 'closed', streamKeptAlive: false })
-      });
-      ctx = null;
-    }
+    await teardownResources(true);
   };
 
   return {
