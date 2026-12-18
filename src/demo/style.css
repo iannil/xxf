@@ -169,7 +169,7 @@ button.danger {
 }
 
 .collector-name { font-family: var(--mono); font-weight: 600; font-size: 0.92rem; }
-.collector-meta { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); display: flex; gap: 10px; }
+.collector-meta { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; }
 
 .canvas-preview {
   width: 100%;

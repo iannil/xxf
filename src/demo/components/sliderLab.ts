@@ -81,11 +81,26 @@ export function mountSliderLab(
   const metricsEl = container.querySelector<HTMLDivElement>('#slider-metrics')!;
 
   const positionTarget = () => {
-    const maxTrack = Math.max(160, track.clientWidth - 54);
+    const maxTrack = Math.max(40, track.clientWidth - 54);
     targetDistance = Math.round(maxTrack * (0.55 + Math.random() * 0.35));
     targetEl.style.left = `${targetDistance}px`;
     thumb.style.left = '3px';
     fill.style.width = '0px';
+  };
+
+  const clampToTrack = () => {
+    if (track.clientWidth <= 0) return;
+    const maxTrack = Math.max(40, track.clientWidth - 54);
+    targetDistance = Math.min(maxTrack, Math.max(40, targetDistance));
+    targetEl.style.left = `${targetDistance}px`;
+
+    const maxOffset = Math.max(1, track.clientWidth - 48);
+    const currentLeft = parseFloat(thumb.style.left || '3');
+    if (Number.isFinite(currentLeft)) {
+      const clampedOffset = Math.max(0, Math.min(maxOffset, currentLeft - 3));
+      thumb.style.left = `${3 + clampedOffset}px`;
+      fill.style.width = clampedOffset > 0 ? `${clampedOffset + 20}px` : '0px';
+    }
   };
 
   const renderReport = (report: SliderReport | null) => {
@@ -122,6 +137,8 @@ export function mountSliderLab(
   thumb.addEventListener('pointerdown', (ev) => {
     dragging = true;
     startClientX = ev.clientX;
+    thumb.style.left = '3px';
+    fill.style.width = '0px';
     thumb.setPointerCapture(ev.pointerId);
     activeSession = getSdk().createSliderSession(targetDistance);
     activeSession.start(ev.clientX, ev.clientY, ev.timeStamp);
@@ -162,11 +179,15 @@ export function mountSliderLab(
       session.move((targetDistance * i) / steps, 24, t0 + i * 9);
     }
     const report = session.end(targetDistance, 24, t0 + (steps + 1) * 9);
-    thumb.style.left = `${3 + targetDistance}px`;
-    fill.style.width = `${targetDistance + 20}px`;
+    const maxOffset = Math.max(1, track.clientWidth - 48);
+    const visualOffset = Math.min(maxOffset, Math.max(0, targetDistance));
+    thumb.style.left = `${3 + visualOffset}px`;
+    fill.style.width = `${visualOffset + 20}px`;
     renderReport(report);
     onReport(report);
   });
+
+  window.addEventListener('resize', clampToTrack);
 
   requestAnimationFrame(() => {
     positionTarget();

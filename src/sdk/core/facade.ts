@@ -6,6 +6,13 @@ interface WindowWithFireye extends Window {
   getUidToken?: () => string;
 }
 
+interface MountedShortcuts {
+  getFyToken?: (scene?: string) => string;
+  getUidToken?: () => string;
+}
+
+const installedShortcuts = new WeakMap<FireyeModuleFacade, MountedShortcuts>();
+
 export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): FireyeModuleFacade {
   const facade: FireyeModuleFacade = {
     version: SDK_VERSION,
@@ -22,18 +29,44 @@ export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): Fireye
     const w = window as WindowWithFireye;
     w.__fyModule = facade;
     if (mountShortcuts) {
-      w.getFyToken = (scene?: string) => sdk.getFyToken(scene);
-      w.getUidToken = () => sdk.getUidToken();
+      const getFyTokenShortcut = (scene?: string) => sdk.getFyToken(scene);
+      const getUidTokenShortcut = () => sdk.getUidToken();
+      w.getFyToken = getFyTokenShortcut;
+      w.getUidToken = getUidTokenShortcut;
+      installedShortcuts.set(facade, {
+        getFyToken: getFyTokenShortcut,
+        getUidToken: getUidTokenShortcut
+      });
+    } else {
+      installedShortcuts.set(facade, {});
     }
   }
 
   return facade;
 }
 
-export function uninstallGlobalFacade(): void {
+export function uninstallGlobalFacade(expectedFacade?: FireyeModuleFacade): void {
   if (typeof window === 'undefined') return;
   const w = window as WindowWithFireye;
-  delete w.__fyModule;
-  delete w.getFyToken;
-  delete w.getUidToken;
+  if (!expectedFacade) {
+    delete w.__fyModule;
+    delete w.getFyToken;
+    delete w.getUidToken;
+    return;
+  }
+
+  if (w.__fyModule === expectedFacade) {
+    delete w.__fyModule;
+  }
+
+  const shortcuts = installedShortcuts.get(expectedFacade);
+  if (shortcuts) {
+    if (shortcuts.getFyToken && w.getFyToken === shortcuts.getFyToken) {
+      delete w.getFyToken;
+    }
+    if (shortcuts.getUidToken && w.getUidToken === shortcuts.getUidToken) {
+      delete w.getUidToken;
+    }
+    installedShortcuts.delete(expectedFacade);
+  }
 }

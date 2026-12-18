@@ -31,6 +31,7 @@ const collectorGridSlot = document.querySelector<HTMLElement>('#collector-grid-s
 
 let sdk: RiskSDK = createRiskSDK({ appKey: 'xxf-lab' });
 let unsubscribe: (() => void) | null = null;
+let booting = false;
 
 const tokenControls = mountTokenPanel(tokenPanelSlot, () => sdk);
 
@@ -50,25 +51,42 @@ const renderAll = (snapshot: RiskSnapshot) => {
 };
 
 async function bootFreshSdk() {
-  unsubscribe?.();
-  await sdk.destroy();
-  sdk = createRiskSDK({ appKey: 'xxf-lab' });
-  unsubscribe = sdk.subscribe((snap) => renderAll(snap));
-  sdk.init();
-  renderAll(sdk.getSnapshot());
-  await sdk.ready();
-  renderAll(sdk.getSnapshot());
-  tokenControls.refresh();
+  if (booting) return;
+  booting = true;
+  try {
+    unsubscribe?.();
+    unsubscribe = null;
+    await sdk.destroy();
+    const currentSdk = createRiskSDK({ appKey: 'xxf-lab' });
+    sdk = currentSdk;
+    unsubscribe = currentSdk.subscribe((snap) => {
+      if (sdk !== currentSdk) return;
+      renderAll(snap);
+    });
+    currentSdk.init();
+    renderAll(currentSdk.getSnapshot());
+    const snap = await currentSdk.ready();
+    if (sdk !== currentSdk) return;
+    renderAll(snap);
+    tokenControls.refresh();
+  } finally {
+    booting = false;
+  }
 }
 
 mountSliderLab(sliderLabSlot, () => sdk, () => {
   tokenControls.refresh();
 });
 
-unsubscribe = sdk.subscribe((snap) => renderAll(snap));
-sdk.init();
-renderAll(sdk.getSnapshot());
-void sdk.ready().then((snap) => {
+const initialSdk = sdk;
+unsubscribe = initialSdk.subscribe((snap) => {
+  if (sdk !== initialSdk) return;
+  renderAll(snap);
+});
+initialSdk.init();
+renderAll(initialSdk.getSnapshot());
+void initialSdk.ready().then((snap) => {
+  if (sdk !== initialSdk) return;
   renderAll(snap);
   tokenControls.refresh();
 });

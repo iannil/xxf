@@ -24,6 +24,7 @@ import {
   type AudioCollectorValue,
   type CollectorId,
   type CollectorResult,
+  type FireyeModuleFacade,
   type RiskHeaders,
   type RiskSDK,
   type RiskSDKOptions,
@@ -94,6 +95,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
   const listeners = new Set<(snapshot: RiskSnapshot) => void>();
 
   let audioController: AudioCollectorController | null = null;
+  let mountedFacade: FireyeModuleFacade | null = null;
   let initialized = false;
   let epoch = 0;
   let lastSlider: SliderReport | null = null;
@@ -117,7 +119,9 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
 
   const buildSnapshot = (): RiskSnapshot => {
     const uid = computeUid();
-    const stableSettled = STABLE_UID_COLLECTORS.every((id) => collectors[id].status !== 'pending');
+    const stableSettled = STABLE_UID_COLLECTORS.every(
+      (id) => collectors[id].status !== 'pending' && collectors[id].status !== 'waiting-gesture'
+    );
     if (persistUid && initialized && stableSettled) {
       if (!persistedUid) {
         writePersistedUid(uid);
@@ -268,7 +272,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       tracker.start();
 
       if (autoMountFacade) {
-        installGlobalFacade(sdk, mountGlobalShortcuts);
+        mountedFacade = installGlobalFacade(sdk, mountGlobalShortcuts);
       }
 
       const onCollectorDone = (res: CollectorResult) => updateCollector(res, currentEpoch);
@@ -349,15 +353,25 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
 
     async destroy() {
       epoch += 1;
+      const destroyEpoch = epoch;
       initialized = false;
       readyPromise = null;
       tracker.stop();
-      if (audioController) {
-        await audioController.release();
-        audioController = null;
+      const ctrl = audioController;
+      audioController = null;
+      const facadeToUninstall = mountedFacade;
+      mountedFacade = null;
+      if (facadeToUninstall) {
+        uninstallGlobalFacade(facadeToUninstall);
       }
-      if (autoMountFacade) {
-        uninstallGlobalFacade();
+      if (ctrl) {
+        await ctrl.release();
+      }
+      if (epoch !== destroyEpoch) {
+        return;
+      }
+      if (ctrl) {
+        collectors.audio = ctrl.getResult();
       }
       notify();
       listeners.clear();

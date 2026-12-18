@@ -60,7 +60,11 @@ describe('synchronous collectors', () => {
     urlSpy.mockRestore();
   });
 
-  it('collects webgl fingerprint with mocked gl context and degrades when unavailable', async () => {
+  it('collects webgl fingerprint with mocked gl context, loses context cleanly, and degrades when unavailable', async () => {
+    const loseContext = vi.fn();
+    const deleteBuffer = vi.fn();
+    const deleteProgram = vi.fn();
+    const deleteShader = vi.fn();
     const mockGl = {
       VENDOR: 0x1f00,
       RENDERER: 0x1f01,
@@ -70,11 +74,24 @@ describe('synchronous collectors', () => {
       MAX_VERTEX_ATTRIBS: 0x8869,
       MAX_VIEWPORT_DIMS: 0x0d3a,
       FRAGMENT_SHADER: 0x8b30,
+      VERTEX_SHADER: 0x8b31,
       HIGH_FLOAT: 0x8df2,
-      getExtension: (name: string) =>
-        name === 'WEBGL_debug_renderer_info'
-          ? { UNMASKED_VENDOR_WEBGL: 0x9245, UNMASKED_RENDERER_WEBGL: 0x9246 }
-          : null,
+      ARRAY_BUFFER: 0x8892,
+      STATIC_DRAW: 0x88e4,
+      FLOAT: 0x1406,
+      COLOR_BUFFER_BIT: 0x4000,
+      TRIANGLES: 0x0004,
+      RGBA: 0x1908,
+      UNSIGNED_BYTE: 0x1401,
+      getExtension: (name: string) => {
+        if (name === 'WEBGL_debug_renderer_info') {
+          return { UNMASKED_VENDOR_WEBGL: 0x9245, UNMASKED_RENDERER_WEBGL: 0x9246 };
+        }
+        if (name === 'WEBGL_lose_context') {
+          return { loseContext };
+        }
+        return null;
+      },
       getParameter: (param: number) => {
         if (param === 0x9245) return 'Apple';
         if (param === 0x9246) return 'Apple M3 GPU';
@@ -86,7 +103,29 @@ describe('synchronous collectors', () => {
         return 'WebGL 1.0';
       },
       getSupportedExtensions: () => ['WEBGL_debug_renderer_info', 'OES_texture_float'],
-      getShaderPrecisionFormat: () => ({ rangeMin: 127, rangeMax: 127, precision: 23 })
+      getShaderPrecisionFormat: () => ({ rangeMin: 127, rangeMax: 127, precision: 23 }),
+      createShader: () => ({}),
+      createProgram: () => ({}),
+      shaderSource: vi.fn(),
+      compileShader: vi.fn(),
+      attachShader: vi.fn(),
+      linkProgram: vi.fn(),
+      useProgram: vi.fn(),
+      createBuffer: () => ({}),
+      bindBuffer: vi.fn(),
+      bufferData: vi.fn(),
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: vi.fn(),
+      vertexAttribPointer: vi.fn(),
+      clearColor: vi.fn(),
+      clear: vi.fn(),
+      drawArrays: vi.fn(),
+      readPixels: (_x: number, _y: number, _w: number, _h: number, _f: number, _t: number, buf: Uint8Array) => {
+        buf.fill(5);
+      },
+      deleteBuffer,
+      deleteProgram,
+      deleteShader
     };
 
     const spy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockGl as unknown as WebGLRenderingContext);
@@ -95,6 +134,11 @@ describe('synchronous collectors', () => {
     expect(res.value?.unmaskedVendor).toBe('Apple');
     expect(res.value?.unmaskedRenderer).toBe('Apple M3 GPU');
     expect(res.value?.extensionCount).toBe(2);
+    expect(res.value?.renderHash).toMatch(/^[0-9a-f]{16}$/);
+    expect(deleteBuffer).toHaveBeenCalledTimes(1);
+    expect(deleteProgram).toHaveBeenCalledTimes(1);
+    expect(deleteShader).toHaveBeenCalledTimes(2);
+    expect(loseContext).toHaveBeenCalledTimes(1);
 
     spy.mockReturnValue(null);
     const fallback = await runCollector('webgl', collectWebGL);

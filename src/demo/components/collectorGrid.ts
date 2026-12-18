@@ -51,6 +51,12 @@ function drawWaveform(canvas: HTMLCanvasElement, samples: number[]): void {
 }
 
 export function renderCollectorGrid(container: HTMLElement, snapshot: RiskSnapshot): void {
+  const openIds = new Set<string>();
+  container.querySelectorAll<HTMLDetailsElement>('details[data-collector-id][open]').forEach((el) => {
+    const id = el.dataset.collectorId;
+    if (id) openIds.add(id);
+  });
+
   const okCount = ALL_COLLECTOR_IDS.filter((id) => snapshot.collectors[id].status === 'ok').length;
 
   const cardsHtml = ALL_COLLECTOR_IDS.map((id) => {
@@ -89,7 +95,7 @@ export function renderCollectorGrid(container: HTMLElement, snapshot: RiskSnapsh
         </div>
         ${extraVisual}
         ${res.error ? `<div style="color:#fca5a5;font-size:0.78rem;">${escapeHtml(res.error)}</div>` : ''}
-        <details>
+        <details data-collector-id="${escapeHtml(id)}"${openIds.has(id) ? ' open' : ''}>
           <summary style="cursor:pointer;font-size:0.8rem;color:var(--muted);">查看采集详情</summary>
           <pre>${escapeHtml(JSON.stringify(displayValue, null, 2))}</pre>
         </details>

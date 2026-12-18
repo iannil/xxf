@@ -357,4 +357,70 @@ describe('collectors/audio (realtime fireyejs chain)', () => {
     expect(controller.getResult().status).toBe('error');
     expect(emitted[emitted.length - 1]).toEqual({ status: 'error', state: null });
   });
+
+  it('does not deadlock when ctx.resume() never resolves on suspended context and recovers on pointerdown', async () => {
+    const graph = installMockAudioContext('suspended');
+    let allowGestureResume = false;
+    (window.AudioContext as unknown as { prototype: { resume: () => Promise<void> } }).prototype.resume =
+      function () {
+        if (!allowGestureResume) {
+          return new Promise<void>(() => {
+            // Simulate Chromium/Safari autoplay block where resume() hangs until user activation
+          });
+        }
+        graph.state = 'running';
+        return Promise.resolve();
+      };
+
+    const statuses: string[] = [];
+    const controller = createRealtimeAudioCollector({ autoResumeOnGesture: true }, (res) => {
+      statuses.push(res.status);
+    });
+
+    const t0 = performance.now();
+    const initial = await controller.start();
+    const elapsedMs = performance.now() - t0;
+
+    expect(elapsedMs).toBeLessThan(400);
+    expect(initial.status).toBe('waiting-gesture');
+    expect(initial.value?.state).toBe('suspended');
+
+    // Non-activating keydown must not drop gesture listeners while still suspended
+    window.dispatchEvent(new Event('keydown'));
+    await Promise.resolve();
+    expect(graph.state).toBe('suspended');
+
+    // Actual activating pointerdown resumes and captures
+    allowGestureResume = true;
+    window.dispatchEvent(new Event('pointerdown'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(graph.state).toBe('running');
+
+    const samples = new Float32Array(2304).fill(0.25);
+    graph.triggerProcess(samples);
+
+    const done = controller.getResult();
+    expect(done.status).toBe('ok');
+    expect(done.value?.waveformPreview).toHaveLength(128);
+    expect(statuses).toContain('waiting-gesture');
+    expect(statuses).toContain('ok');
+    await controller.release();
+  });
+
+  it('handles empty channelData frames gracefully without throwing in waveformPreview', async () => {
+    const graph = installMockAudioContext('running');
+    const controller = createRealtimeAudioCollector();
+    const startPromise = controller.start();
+
+    const empty = new Float32Array(0);
+    for (let i = 0; i < 10; i++) {
+      graph.triggerProcess(empty);
+    }
+
+    const res = await startPromise;
+    expect(res.status).toBe('ok');
+    expect(res.value?.waveformPreview).toEqual([]);
+    await controller.release();
+  });
 });

@@ -48,8 +48,11 @@ export function createRealtimeAudioCollector(
   let frameAttempts = 0;
   let released = false;
   let gestureBound = false;
+  let runEpoch = 0;
   let startedAt = nowMs();
   let captureTimer: ReturnType<typeof setTimeout> | null = null;
+  let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+  let resumeRaceResolve: (() => void) | null = null;
 
   let currentResult: CollectorResult<AudioCollectorValue> = {
     id: 'audio',
@@ -65,6 +68,22 @@ export function createRealtimeAudioCollector(
     if (captureTimer !== null) {
       clearTimeout(captureTimer);
       captureTimer = null;
+    }
+  };
+
+  const clearResumeTimer = () => {
+    if (resumeTimer !== null) {
+      clearTimeout(resumeTimer);
+      resumeTimer = null;
+    }
+  };
+
+  const resolveResumeRace = () => {
+    clearResumeTimer();
+    if (resumeRaceResolve !== null) {
+      const done = resumeRaceResolve;
+      resumeRaceResolve = null;
+      done();
     }
   };
 
@@ -106,8 +125,15 @@ export function createRealtimeAudioCollector(
   };
 
   const handleGestureResume = () => {
-    unbindGestureResume();
-    void resume();
+    if (captured || released || !ctx) {
+      unbindGestureResume();
+      return;
+    }
+    void resume().then((state) => {
+      if (state === 'running' || captured || released || !ctx) {
+        unbindGestureResume();
+      }
+    });
   };
 
   const bindGestureResume = () => {
@@ -139,7 +165,7 @@ export function createRealtimeAudioCollector(
     for (let i = 0; i < slice1End; i++) {
       sliceParts.push(channelData[i].toFixed(6));
     }
-    if (channelData.length > 2304) {
+    if (channelData.length >= 2304) {
       for (let i = 2048; i < 2304; i++) {
         sliceParts.push(channelData[i].toFixed(6));
       }
@@ -163,10 +189,12 @@ export function createRealtimeAudioCollector(
     // 128-point downsampled waveform preview for oscilloscope visualization
     const previewLen = 128;
     const waveformPreview: number[] = [];
-    const stride = Math.max(1, Math.floor(channelData.length / previewLen));
-    for (let i = 0; i < previewLen; i++) {
-      const idx = Math.min(channelData.length - 1, i * stride);
-      waveformPreview.push(Number(channelData[idx].toFixed(5)));
+    if (channelData.length > 0) {
+      const stride = Math.max(1, Math.floor(channelData.length / previewLen));
+      for (let i = 0; i < previewLen; i++) {
+        const idx = Math.min(channelData.length - 1, i * stride);
+        waveformPreview.push(Number(channelData[idx].toFixed(5)));
+      }
     }
 
     const value = buildMetadata({
@@ -212,87 +240,93 @@ export function createRealtimeAudioCollector(
 
   const teardownResources = async (emitClosedUpdate: boolean): Promise<void> => {
     clearCaptureTimer();
+    clearResumeTimer();
     unbindGestureResume();
 
-    if (pendingResolve) {
-      const done = pendingResolve;
-      pendingResolve = null;
-      done(currentResult);
-    }
-
-    if (processor) {
-      processor.onaudioprocess = null;
-      try {
-        processor.disconnect();
-      } catch {
-        // Ignore disconnect error
-      }
-      processor = null;
-    }
-    if (oscillator) {
-      try {
-        oscillator.stop();
-      } catch {
-        // Ignore if already stopped
-      }
-      try {
-        oscillator.disconnect();
-      } catch {
-        // Ignore disconnect error
-      }
-      oscillator = null;
-    }
-    if (analyser) {
-      try {
-        analyser.disconnect();
-      } catch {
-        // Ignore disconnect error
-      }
-      analyser = null;
-    }
-    if (gainNode) {
-      try {
-        gainNode.disconnect();
-      } catch {
-        // Ignore disconnect error
-      }
-      gainNode = null;
-    }
-    if (ctx) {
-      const activeCtx = ctx;
-      const closedValue = emitClosedUpdate
-        ? buildMetadata({ state: 'closed', streamKeptAlive: false })
-        : null;
-      ctx = null;
-      if (activeCtx.state !== 'closed' && typeof activeCtx.close === 'function') {
+    try {
+      if (processor) {
+        processor.onaudioprocess = null;
         try {
-          await activeCtx.close();
+          processor.disconnect();
         } catch {
-          // Ignore close error
+          // Ignore disconnect error
+        }
+        processor = null;
+      }
+      if (oscillator) {
+        try {
+          oscillator.stop();
+        } catch {
+          // Ignore if already stopped
+        }
+        try {
+          oscillator.disconnect();
+        } catch {
+          // Ignore disconnect error
+        }
+        oscillator = null;
+      }
+      if (analyser) {
+        try {
+          analyser.disconnect();
+        } catch {
+          // Ignore disconnect error
+        }
+        analyser = null;
+      }
+      if (gainNode) {
+        try {
+          gainNode.disconnect();
+        } catch {
+          // Ignore disconnect error
+        }
+        gainNode = null;
+      }
+      if (ctx) {
+        const activeCtx = ctx;
+        const closedValue = emitClosedUpdate
+          ? buildMetadata({ state: 'closed', streamKeptAlive: false })
+          : null;
+        ctx = null;
+        if (activeCtx.state !== 'closed' && typeof activeCtx.close === 'function') {
+          try {
+            await activeCtx.close();
+          } catch {
+            // Ignore close error
+          }
+        }
+        if (closedValue) {
+          emit({
+            ...currentResult,
+            value: closedValue
+          });
         }
       }
-      if (closedValue) {
-        emit({
-          ...currentResult,
-          value: closedValue
-        });
+    } finally {
+      if (pendingResolve) {
+        const done = pendingResolve;
+        pendingResolve = null;
+        done(currentResult);
       }
+      resolveResumeRace();
     }
   };
 
   const start = async (): Promise<CollectorResult<AudioCollectorValue>> => {
+    const myEpoch = ++runEpoch;
     startedAt = nowMs();
     released = false;
     captured = false;
     frameAttempts = 0;
-    if (ctx || processor || oscillator || analyser || gainNode || pendingResolve) {
+    if (ctx || processor || oscillator || analyser || gainNode || pendingResolve || resumeRaceResolve) {
       await teardownResources(false);
     } else {
       clearCaptureTimer();
+      clearResumeTimer();
       unbindGestureResume();
     }
 
-    if (released) {
+    if (released || myEpoch !== runEpoch) {
       return currentResult;
     }
 
@@ -361,14 +395,34 @@ export function createRealtimeAudioCollector(
       oscillator.start(0);
 
       if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-        try {
-          await ctx.resume();
-        } catch {
-          // Blocked by autoplay policy until user gesture
-        }
+        // Chromium/Safari keep ctx.resume() pending indefinitely when autoplay is blocked;
+        // race against a short bounded timer so waiting-gesture is emitted promptly.
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            clearResumeTimer();
+            if (resumeRaceResolve === done) {
+              resumeRaceResolve = null;
+            }
+            resolve();
+          };
+          resumeRaceResolve = done;
+          resumeTimer = setTimeout(done, 50);
+          try {
+            Promise.resolve(ctx!.resume())
+              .catch(() => {
+                // Blocked by autoplay policy until user gesture
+              })
+              .then(done);
+          } catch {
+            done();
+          }
+        });
       }
 
-      if (!ctx || released) {
+      if (!ctx || released || myEpoch !== runEpoch) {
         return currentResult;
       }
 
@@ -414,8 +468,11 @@ export function createRealtimeAudioCollector(
         }, 1200);
       });
     } catch (err) {
+      if (myEpoch !== runEpoch) {
+        return currentResult;
+      }
       await teardownResources(false);
-      if (released) {
+      if (released || myEpoch !== runEpoch) {
         return currentResult;
       }
       const failed: CollectorResult<AudioCollectorValue> = {
@@ -441,6 +498,9 @@ export function createRealtimeAudioCollector(
       }
     }
     if (!ctx || released) return 'closed';
+    if (ctx.state === 'running') {
+      unbindGestureResume();
+    }
     if (currentResult.value && currentResult.value.state !== ctx.state) {
       emit({
         ...currentResult,

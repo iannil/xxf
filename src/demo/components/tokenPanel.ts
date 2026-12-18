@@ -42,9 +42,16 @@ export function mountTokenPanel(container: HTMLElement, getSdk: () => RiskSDK): 
   const runDecode = (raw: string) => {
     tokenInput.value = raw;
     const decoded = decodeToken(raw);
-    decodeStatus.innerHTML = decoded.valid
-      ? `<span class="badge ok">CRC32 VALID (${decoded.crc32Hex}) · kind=${decoded.kind} · salt=${decoded.saltHex}</span>`
-      : `<span class="badge danger">INVALID: ${decoded.error}</span>`;
+    const badge = document.createElement('span');
+    if (decoded.valid) {
+      badge.className = 'badge ok';
+      badge.textContent = `CRC32 VALID (${decoded.crc32Hex}) · kind=${decoded.kind} · salt=${decoded.saltHex}`;
+    } else {
+      badge.className = 'badge danger';
+      badge.textContent = `INVALID: ${decoded.error ?? 'Unknown error'}`;
+    }
+    decodeStatus.textContent = '';
+    decodeStatus.appendChild(badge);
     decodeOutput.textContent = JSON.stringify(decoded.valid ? decoded.payload : decoded, null, 2);
   };
 
@@ -69,14 +76,27 @@ export function mountTokenPanel(container: HTMLElement, getSdk: () => RiskSDK): 
       .join('');
 
     outputsEl.querySelectorAll<HTMLButtonElement>('button[data-copy-idx]').forEach((btn) => {
+      let resetTimer: number | undefined;
       btn.addEventListener('click', () => {
         const idx = Number(btn.dataset.copyIdx);
         const text = rows[idx]?.[1] ?? '';
-        void navigator.clipboard?.writeText(text);
-        btn.textContent = '已复制';
-        setTimeout(() => {
-          btn.textContent = '复制';
-        }, 1200);
+        const showFeedback = (label: string) => {
+          btn.textContent = label;
+          if (resetTimer !== undefined) {
+            window.clearTimeout(resetTimer);
+          }
+          resetTimer = window.setTimeout(() => {
+            btn.textContent = '复制';
+          }, 1200);
+        };
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+          showFeedback('复制失败');
+          return;
+        }
+        navigator.clipboard
+          .writeText(text)
+          .then(() => showFeedback('已复制'))
+          .catch(() => showFeedback('复制失败'));
       });
     });
 

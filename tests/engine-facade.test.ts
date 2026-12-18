@@ -1,9 +1,102 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRiskSDK, decodeToken, uninstallGlobalFacade } from '../src/sdk';
 
+function installSimpleMockAudioContext(
+  initialState: AudioContextState = 'running',
+  options: { hangResumeUntilAllowed?: boolean } = {}
+) {
+  let state: AudioContextState = initialState;
+  let allowResume = !options.hangResumeUntilAllowed;
+  let onProcess: ((ev: { inputBuffer: { getChannelData: (ch: number) => Float32Array } }) => void) | null = null;
+
+  class MockAudioContext {
+    sampleRate = 48000;
+    baseLatency = 0.005;
+    outputLatency = 0.01;
+    currentTime = 0;
+    destination = { maxChannelCount: 2 };
+    get state() {
+      return state;
+    }
+    createOscillator() {
+      return {
+        type: 'sawtooth',
+        frequency: { setValueAtTime: () => {}, value: 10000 },
+        connect: (t: unknown) => t,
+        start: () => {},
+        stop: () => {},
+        disconnect: () => {}
+      };
+    }
+    createAnalyser() {
+      return {
+        fftSize: 2048,
+        frequencyBinCount: 1024,
+        getFloatFrequencyData: (arr: Float32Array) => arr.fill(-50),
+        connect: (t: unknown) => t,
+        disconnect: () => {}
+      };
+    }
+    createScriptProcessor() {
+      const node = {
+        set onaudioprocess(fn: typeof onProcess) {
+          onProcess = fn;
+        },
+        get onaudioprocess() {
+          return onProcess;
+        },
+        connect: (t: unknown) => t,
+        disconnect: () => {}
+      };
+      return node;
+    }
+    createGain() {
+      return {
+        gain: { setValueAtTime: () => {}, value: 0 },
+        connect: (t: unknown) => t,
+        disconnect: () => {}
+      };
+    }
+    resume() {
+      if (!allowResume) {
+        return new Promise<void>(() => {});
+      }
+      if (state === 'suspended') {
+        state = 'running';
+      }
+      return Promise.resolve();
+    }
+    async close() {
+      state = 'closed';
+    }
+  }
+
+  Object.defineProperty(window, 'AudioContext', {
+    configurable: true,
+    writable: true,
+    value: MockAudioContext
+  });
+
+  return {
+    getState: () => state,
+    setAllowResume: (val: boolean) => {
+      allowResume = val;
+    },
+    triggerAudioFrame: (val = 0.3) => {
+      onProcess?.({
+        inputBuffer: {
+          getChannelData: () => new Float32Array(4096).fill(val)
+        }
+      });
+    }
+  };
+}
+
 afterEach(() => {
   uninstallGlobalFacade();
   localStorage.clear();
+  // @ts-expect-error clean mock
+  delete window.AudioContext;
 });
 
 describe('RiskEngine + fireyejs facade', () => {
@@ -214,5 +307,117 @@ describe('RiskEngine + fireyejs facade', () => {
         delete (navigator as unknown as { mediaDevices?: unknown }).mediaDevices;
       }
     }
+  });
+
+  it('syncs closed audio state and streamKeptAlive=false to snapshot and subscribers on destroy()', async () => {
+    const audioMock = installSimpleMockAudioContext('running');
+    const sdk = createRiskSDK({ appKey: 'destroy-audio-app', asyncTimeoutMs: 200 });
+    const updates: Array<{ initialized: boolean; state?: string; kept?: boolean }> = [];
+
+    sdk.subscribe((snap) => {
+      const av = snap.collectors.audio.value as { state?: string; streamKeptAlive?: boolean } | null;
+      updates.push({
+        initialized: snap.initialized,
+        state: av?.state,
+        kept: av?.streamKeptAlive
+      });
+    });
+
+    sdk.init();
+    audioMock.triggerAudioFrame(0.4);
+    const readySnap = await sdk.ready(500);
+    expect((readySnap.collectors.audio.value as { state: string; streamKeptAlive: boolean }).state).toBe('running');
+    expect((readySnap.collectors.audio.value as { state: string; streamKeptAlive: boolean }).streamKeptAlive).toBe(true);
+
+    await sdk.destroy();
+    const postSnap = sdk.getSnapshot();
+    expect(postSnap.initialized).toBe(false);
+    expect((postSnap.collectors.audio.value as { state: string; streamKeptAlive: boolean }).state).toBe('closed');
+    expect((postSnap.collectors.audio.value as { state: string; streamKeptAlive: boolean }).streamKeptAlive).toBe(false);
+    expect(updates.some((u) => !u.initialized && u.state === 'closed' && u.kept === false)).toBe(true);
+  });
+
+  it('does not persist uid to localStorage while audio is waiting-gesture, and persists once audio settles to ok', async () => {
+    const audioMock = installSimpleMockAudioContext('suspended', { hangResumeUntilAllowed: true });
+    const sdk = createRiskSDK({ appKey: 'waiting-gesture-uid', persistUid: true, asyncTimeoutMs: 200 });
+
+    const waitingSnap = await sdk.ready(500);
+    expect(waitingSnap.collectors.audio.status).toBe('waiting-gesture');
+    expect(waitingSnap.persistedUid).toBeNull();
+    expect(localStorage.getItem('__xxf_umid_v1')).toBeNull();
+
+    audioMock.setAllowResume(true);
+    window.dispatchEvent(new Event('pointerdown'));
+    await Promise.resolve();
+    await Promise.resolve();
+    audioMock.triggerAudioFrame(0.35);
+    await Promise.resolve();
+
+    const settledSnap = sdk.getSnapshot();
+    expect(settledSnap.collectors.audio.status).toBe('ok');
+    expect(settledSnap.persistedUid).toBe(settledSnap.uid);
+    expect(localStorage.getItem('__xxf_umid_v1')).toBe(settledSnap.uid);
+    await sdk.destroy();
+  });
+
+  it('preserves pre-existing shortcuts when mountGlobalShortcuts=false and checks ownership on destroy()', async () => {
+    const w = window as unknown as {
+      __fyModule?: unknown;
+      getFyToken?: (scene?: string) => string;
+      getUidToken?: () => string;
+    };
+    const customGetFyToken = () => 'custom-fy';
+    const customGetUidToken = () => 'custom-uid';
+    w.getFyToken = customGetFyToken;
+    w.getUidToken = customGetUidToken;
+
+    const sdkNoShortcuts = createRiskSDK({
+      appKey: 'no-shortcuts-app',
+      autoMountFacade: true,
+      mountGlobalShortcuts: false,
+      asyncTimeoutMs: 100
+    });
+    sdkNoShortcuts.init();
+    expect(w.__fyModule).toBeDefined();
+    expect(w.getFyToken).toBe(customGetFyToken);
+    expect(w.getUidToken).toBe(customGetUidToken);
+
+    await sdkNoShortcuts.destroy();
+    expect(w.__fyModule).toBeUndefined();
+    expect(w.getFyToken).toBe(customGetFyToken);
+    expect(w.getUidToken).toBe(customGetUidToken);
+
+    delete w.getFyToken;
+    delete w.getUidToken;
+
+    const sdkA = createRiskSDK({
+      appKey: 'sdk-a',
+      autoMountFacade: true,
+      mountGlobalShortcuts: true,
+      asyncTimeoutMs: 100
+    });
+    sdkA.init();
+    const facadeA = w.__fyModule;
+    const shortcutA = w.getFyToken;
+
+    const sdkB = createRiskSDK({
+      appKey: 'sdk-b',
+      autoMountFacade: true,
+      mountGlobalShortcuts: true,
+      asyncTimeoutMs: 100
+    });
+    sdkB.init();
+    const facadeB = w.__fyModule;
+    const shortcutB = w.getFyToken;
+    expect(facadeB).not.toBe(facadeA);
+    expect(shortcutB).not.toBe(shortcutA);
+
+    await sdkA.destroy();
+    expect(w.__fyModule).toBe(facadeB);
+    expect(w.getFyToken).toBe(shortcutB);
+
+    await sdkB.destroy();
+    expect(w.__fyModule).toBeUndefined();
+    expect(w.getFyToken).toBeUndefined();
   });
 });
