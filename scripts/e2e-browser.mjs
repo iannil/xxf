@@ -249,9 +249,16 @@ if (args.includes('--serve-only')) {
         touchPage.on('console', (m) => { if (m.type() === 'error') touchErrors.push(`console.error: ${m.text()}`); });
         await touchPage.goto(`${url}?keepAlive=1`, { waitUntil: 'domcontentloaded' });
         await touchPage.waitForFunction(() => Boolean(window.__E2E_RESULT__), null, { timeout: 10000 });
+        await touchPage.evaluate(() => {
+          window.__TOUCH_EVENTS__ = [];
+          for (const t of ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'click']) {
+            window.addEventListener(t, (e) => window.__TOUCH_EVENTS__.push({ t, pt: e.pointerType ?? null, tr: e.isTrusted }), { capture: true, passive: true });
+          }
+        });
         await touchPage.tap('#touch-a');
         await touchPage.tap('#touch-b');
         const touchSnap = await touchPage.evaluate(() => window.__xxfModule.getSnapshot());
+        const touchTrace = await touchPage.evaluate(() => window.__TOUCH_EVENTS__);
         await touchPage.evaluate(() => window.__xxfModule.destroy());
         await touchCtx.close();
 
@@ -263,7 +270,7 @@ if (args.includes('--serve-only')) {
           touchSnap.behavior.teleportCount !== 0 ||
           touchHoverPenalty
         ) {
-          throw new Error(`[${name}] mobile touch E2E failed: ${JSON.stringify({ touchErrors, behavior: touchSnap.behavior, verdict: touchSnap.verdict })}`);
+          throw new Error(`[${name}] mobile touch E2E failed: ${JSON.stringify({ touchErrors, touchTrace, behavior: touchSnap.behavior, verdict: touchSnap.verdict })}`);
         }
 
         console.log(`[xxf-e2e] ${name.toUpperCase()} PASSED (${Object.keys(result.checks).length} checks, ok=${result.okCount}/11, fonts=${result.fontsDetectedCount}, touchClicks=${touchSnap.behavior.clicks}, hoverPenalties=0)`);

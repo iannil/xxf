@@ -9,7 +9,7 @@ English | [简体中文](./README.zh-CN.md)
 [![TypeScript 5](https://img.shields.io/badge/TypeScript-5.x%20ESM%2FCJS%2FIIFE-3178c6?style=flat-square)](#integration-modes)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![IIFE Gzip: 16.7 kB](https://img.shields.io/badge/IIFE%20gzip-16.7%20kB-0284c7?style=flat-square)](#build-targets--commands)
-[![Tests: 88 Passing](https://img.shields.io/badge/tests-88%20passing-22c55e?style=flat-square)](#build-targets--commands)
+[![Tests: 89 Passing](https://img.shields.io/badge/tests-89%20passing-22c55e?style=flat-square)](#build-targets--commands)
 
 ![XXF Interactive Risk SDK Lab](./assets/demo-preview.png)
 
@@ -84,7 +84,7 @@ Works out of the box? ⭐ [Star `iannil/xxf`](https://github.com/iannil/xxf) —
 - **No mobile or Safari/Firefox false-positive traps** — exempts `touch`/`pen` taps and drags from desktop hover-approach and `movementX/Y === 0` penalties, calibrates 1ms coarse clocks (`+5` weight) for Safari/Firefox, and waits for `DOMContentLoaded` when loaded in `<head>` so font fingerprints stay intact.
 - **Silent production audio without hardware hijack** — `profile: 'production'` and standalone bundles default to non-deprecated `OfflineAudioContext` (1200ms timeout guard, zero autoplay blocks, zero `ScriptProcessorNode` warnings), while lab mode (`keepStreamAlive: true`) runs a live `Oscillator -> Analyser -> ScriptProcessor -> Gain(0)` chain with explicit `releaseAudio()` / `destroy()`.
 - **Fail-closed authenticated headers (`XXF1!` / `BH1!` / `UID1.`)** — pure-TS SHA-256-CTR encryption, 128-bit constant-time HMAC-SHA256, canonical Base64URL, outer IEEE 802.3 CRC32, and 128-bit CSPRNG nonces on both `XXF` and `BH`; sync `decodeToken` fails closed if mistakenly passed an async callback, while `decodeTokenAsync` supports Redis/DB stores natively.
-- **Formally audited invariants & millisecond builds** — 88 Vitest checks (including 19 bug-fix property tests and [36 audited formal invariants](./docs/formal-invariants.md)) backed by an `esbuild` pipeline verified at `10.6 ms` clean full builds (`134.5×` vs Vite baseline, self-reported 2026-12-18 on Node 24 / Apple Silicon).
+- **Formally audited invariants & millisecond builds** — 89 Vitest checks (including 19 bug-fix property tests and [36 audited formal invariants](./docs/formal-invariants.md)) backed by an `esbuild` pipeline verified at `10.6 ms` clean full builds (`134.5×` vs Vite baseline, self-reported 2026-12-18 on Node 24 / Apple Silicon).
 
 ---
 
@@ -123,7 +123,7 @@ flowchart LR
 |---|---|---|
 | `npm run dev` | Local Vite lab (`http://localhost:5173`) | Explore fingerprints, audio stream, slider & token decoder |
 | `npm run prepublishOnly` | `typecheck` + clean `build:all` + `verify:obfuscated` + `test` | Full one-command verification gate before release |
-| `npm test` | Vitest suite (`11` files, `88` tests incl. PBT, invariants & NodeNext TS) | Verify crypto, collectors, audio lifecycle, build parity & verdicts |
+| `npm test` | Vitest suite (`11` files, `89` tests incl. PBT, invariants & NodeNext TS) | Verify crypto, collectors, audio lifecycle, build parity & verdicts |
 | `npm run typecheck` | `tsc --noEmit` strict check | Validate TypeScript types |
 | `npm run build` | `dist/sdk/*` (ESM, CJS, IIFE, `.map`, `.d.ts`, `.d.cts`) & `dist/demo/*` | Build distributable SDK and static demo site |
 | `npm run build:obfuscated` | `dist/obfuscated/xxf.min.js` | Build RC4-obfuscated production script (decoder stripped) |

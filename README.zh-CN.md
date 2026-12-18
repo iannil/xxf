@@ -9,7 +9,7 @@
 [![TypeScript 5](https://img.shields.io/badge/TypeScript-5.x%20ESM%2FCJS%2FIIFE-3178c6?style=flat-square)](#集成方式)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![IIFE Gzip: 16.7 kB](https://img.shields.io/badge/IIFE%20gzip-16.7%20kB-0284c7?style=flat-square)](#构建产物与常用命令)
-[![Tests: 88 Passing](https://img.shields.io/badge/tests-88%20passing-22c55e?style=flat-square)](#构建产物与常用命令)
+[![Tests: 89 Passing](https://img.shields.io/badge/tests-89%20passing-22c55e?style=flat-square)](#构建产物与常用命令)
 
 ![小旋风 XXF 交互式风控实验室](./assets/demo-preview.png)
 
@@ -84,7 +84,7 @@ npm run build:all && npm run verify:obfuscated
 - **不误杀移动端与 Safari / Firefox 真人** — 自动豁免 `touch`/`pen` 触控点击与滑块拖动的桌面悬停及 `movementX/Y === 0` 惩罚；针对 Safari/Firefox 1ms 粗时钟做低权重校准（`+5`）；放在 `<head>` 时自动等待 `DOMContentLoaded` 再测字体，不丢失字体熵。
 - **生产零占流离线音频，实验室可复现占流** — `profile: 'production'` 与单文件混淆包默认使用现代 `OfflineAudioContext`（含 1200ms 超时与即时中止，零硬件音频占流、零自动播放拦截、零 `ScriptProcessorNode` 弃用警告）；实验室模式（`keepStreamAlive: true`）保留实时 `Oscillator -> Analyser -> ScriptProcessor -> Gain(0)` 链路并支持 `releaseAudio()` / `destroy()`。
 - **Fail-Closed 认证风控请求头（`XXF1!` / `BH1!` / `UID1.`）** — 纯 TS SHA-256-CTR 流加密、128-bit 常量时间 HMAC-SHA256、规范 Base64URL、外层 IEEE 802.3 CRC32，且 `XXF` 与 `BH` 均携带 128-bit CSPRNG Nonce；同步 `decodeToken` 误传异步回调自动 fail-closed 拒绝，`decodeTokenAsync` 原生对接异步 Redis/DB。
-- **形式化不变量审计与毫秒级构建** — 88 项 Vitest 验证（含 19 项历史 Bug 属性测试与 [36 项形式化不变量证明](./docs/formal-invariants.md)），配套 `esbuild` 流水线实测全量冷构建 `10.6 ms`（较 Vite 基线提速 `134.5×`，自测于 2026-12-18 / Node 24 / Apple Silicon）。
+- **形式化不变量审计与毫秒级构建** — 89 项 Vitest 验证（含 19 项历史 Bug 属性测试与 [36 项形式化不变量证明](./docs/formal-invariants.md)），配套 `esbuild` 流水线实测全量冷构建 `10.6 ms`（较 Vite 基线提速 `134.5×`，自测于 2026-12-18 / Node 24 / Apple Silicon）。
 
 ---
 
@@ -123,7 +123,7 @@ flowchart LR
 |---|---|---|
 | `npm run dev` | 启动本地实验室（`http://localhost:5173`） | 实时调试指纹、音频占流、滑块轨迹与 Token 反解 |
 | `npm run prepublishOnly` | `typecheck` + 冷构建 `build:all` + `verify:obfuscated` + `test` | 发布前一键全量验证门禁 |
-| `npm test` | Vitest 测试套件（11 文件 / 88 用例，含 PBT、不变量与 NodeNext 类型） | 校验加密、探针、音频生命周期、构建等价性与判定逻辑 |
+| `npm test` | Vitest 测试套件（11 文件 / 89 用例，含 PBT、不变量与 NodeNext 类型） | 校验加密、探针、音频生命周期、构建等价性与判定逻辑 |
 | `npm run typecheck` | `tsc --noEmit` 严格检查 | 校验 TypeScript 类型完整性 |
 | `npm run build` | `dist/sdk/*`（ESM/CJS/IIFE/`.map`/`.d.ts`/`.d.cts`）与 `dist/demo/*` | 构建标准 SDK 与静态演示页 |
 | `npm run build:obfuscated` | `dist/obfuscated/xxf.min.js` | 生成剥离解码器的 RC4 混淆生产单文件 |

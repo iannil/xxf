@@ -237,4 +237,43 @@ describe('behavior/tracker', () => {
     btn1.remove();
     btn2.remove();
   });
+
+  it('handles WebKit touch-synthesized click(pointerType=mouse) after trusted touchstart/touchend without exempting later real mouse clicks', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const listeners = new Map<string, (ev: Event) => void>();
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, fn) => {
+      listeners.set(String(type), fn as (ev: Event) => void);
+    });
+    const rmSpy = vi.spyOn(window, 'removeEventListener').mockImplementation(() => {});
+
+    try {
+      const tracker = createBehaviorTracker();
+      tracker.start();
+      const emit = (type: string, extra: Record<string, unknown> = {}) => {
+        listeners.get(type)?.({ type, isTrusted: true, ...extra } as unknown as Event);
+      };
+
+      // WebKit tap sequence: touchstart -> touchend -> compatibility click with pointerType='mouse'
+      emit('touchstart');
+      vi.advanceTimersByTime(15);
+      emit('touchend');
+      vi.advanceTimersByTime(5);
+      emit('click', { pointerType: 'mouse', clientX: 50, clientY: 50, detail: 1 });
+      expect(tracker.getSummary().clicks).toBe(1);
+      expect(tracker.getSummary().clickWithoutApproachCount).toBe(0);
+
+      // Hybrid laptop: 200ms later, real mouse pointerdown(mouse) -> click(mouse) without hover MUST still count
+      vi.advanceTimersByTime(200);
+      emit('pointerdown', { pointerType: 'mouse', clientX: 200, clientY: 200 });
+      emit('click', { pointerType: 'mouse', clientX: 200, clientY: 200, detail: 1 });
+      expect(tracker.getSummary().clicks).toBe(2);
+      expect(tracker.getSummary().clickWithoutApproachCount).toBe(1);
+
+      tracker.stop();
+    } finally {
+      addSpy.mockRestore();
+      rmSpy.mockRestore();
+    }
+  });
 });

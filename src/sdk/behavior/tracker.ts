@@ -13,7 +13,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
   let pointerMoves = 0, rawPointerMoves = 0, zeroMovementMoves = 0, clicks = 0, measurableClicks = 0;
   let keyPresses = 0, scrolls = 0, visibilityChanges = 0, totalEvents = 0, trustedEvents = 0;
   let teleportCount = 0, clickWithoutApproachCount = 0, centerClickCount = 0;
-  let lastPointerTs = 0, lastScrollTs = 0, lastKeyTs = 0, lastNotifyTs = 0, lastTouchTs = 0;
+  let lastPointerTs = 0, lastScrollTs = 0, lastKeyTs = 0, lastNotifyTs = 0, lastTouchTs = 0, lastMouseDownTs = 0;
   let lastRaw: { x: number; y: number; t: number } | null = null;
   const pointerRing: Array<{ x: number; y: number }> = [], approachRing: Array<{ x: number; y: number; t: number }> = [], keyIntervals: number[] = [];
 
@@ -43,16 +43,15 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     lastPointerTs = now; pointerMoves += 1; trust(ev); pushCap(pointerRing, 120, { x, y }); emit();
   };
 
-  const onPointerDown = (ev: Event) => {
-    const pt = (ev as PointerEvent).pointerType;
-    if ((pt === 'touch' || pt === 'pen') && ev.isTrusted) lastTouchTs = Date.now();
+  const onTouchHint = (ev: Event) => {
+    const now = Date.now(), pt = (ev as PointerEvent).pointerType;
+    if (ev.isTrusted) { if (ev.type[0] === 't' || pt === 'touch' || pt === 'pen') lastTouchTs = now; else if (pt === 'mouse' && now - lastTouchTs > 50) lastMouseDownTs = now; }
   };
-  const onTouchStart = (ev: Event) => { if (ev.isTrusted) lastTouchTs = Date.now(); };
 
   const onClick = (ev: Event) => {
     clicks += 1; trust(ev);
     const me = ev as MouseEvent & { pointerType?: string }, cx = me.clientX ?? 0, cy = me.clientY ?? 0;
-    const isTouchClick = me.pointerType === 'touch' || me.pointerType === 'pen' || (me.pointerType !== 'mouse' && lastTouchTs > 0 && Date.now() - lastTouchTs <= 800);
+    const isTouchClick = me.pointerType === 'touch' || me.pointerType === 'pen' || (lastTouchTs > 0 && lastTouchTs >= lastMouseDownTs && Date.now() - lastTouchTs <= 800);
     if (!(cx === 0 && cy === 0 && me.detail === 0)) {
       if (!isTouchClick) {
         if (!lastRaw || Date.now() - lastRaw.t > 350) clickWithoutApproachCount += 1;
@@ -104,7 +103,8 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
   const toggle = (on: boolean) => {
     if (typeof window === 'undefined') return;
     const m = on ? 'addEventListener' : 'removeEventListener', opt = on ? { passive: true } : undefined;
-    for (const [e, fn] of [['pointermove', onPointerMove], ['pointerdown', onPointerDown], ['touchstart', onTouchStart], ['click', onClick], ['keydown', onKeyDown], ['scroll', onScroll]] as const) window[m](e, fn, opt);
+    for (const [e, fn] of [['pointermove', onPointerMove], ['click', onClick], ['keydown', onKeyDown], ['scroll', onScroll]] as const) window[m](e, fn, opt);
+    for (const e of ['pointerdown', 'pointerup', 'touchstart', 'touchend'] as const) window[m](e, onTouchHint, on ? { passive: true, capture: true } : { capture: true });
     if (typeof document !== 'undefined') document[m]('visibilitychange', onVisibility, opt);
   };
 
@@ -113,7 +113,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     pointerMoves = rawPointerMoves = zeroMovementMoves = clicks = measurableClicks = 0;
     keyPresses = scrolls = visibilityChanges = totalEvents = trustedEvents = 0;
     teleportCount = clickWithoutApproachCount = centerClickCount = 0;
-    lastPointerTs = lastScrollTs = lastKeyTs = lastNotifyTs = lastTouchTs = 0;
+    lastPointerTs = lastScrollTs = lastKeyTs = lastNotifyTs = lastTouchTs = lastMouseDownTs = 0;
     lastRaw = null; pointerRing.length = approachRing.length = keyIntervals.length = 0;
   };
 
