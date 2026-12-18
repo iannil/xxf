@@ -521,6 +521,112 @@ SCENARIOS.push({
   run: runSliderEvasion
 });
 
+async function runHumanizedBezier({ browser, url }) {
+  // Control verdict math (calibrated 2026-12-19): on the plain harness context the bare-load
+  // environment codes alone (auto.webdriver 45 + auto.headless_ua 40 + xcol.software_webgl
+  // 20 = 105 → clamp 100) force label BOT_OR_AI before behavior is weighed — iteration 0
+  // (baseline verbatim, plain context) observed BOT_OR_AI 100 with bh.no_approach_once +
+  // sl.no_approach. This control therefore applies the SAME stealth patches as the
+  // stealth-patched scenario (STEALTH_INIT, verbatim): the only remaining environment code
+  // is auto.headless_ua (40) → SUSPICIOUS, and since the lightest behavioral code weighs 15
+  // (bh.low_pointer_entropy / sl.no_approach), any behavioral slip lands ≥55 → BOT_OR_AI —
+  // the control stays maximally sensitive to exactly what it claims.
+  const context = await browser.newContext();
+  await context.addInitScript(STEALTH_INIT);
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => window.__RT_API__.waitSettled());
+  const rng = mulberry32(fnv1a('humanized-bezier'));
+  const cdp = await context.newCDPSession(page);
+  const pick = (a, b) => a + rng() * (b - a);
+  // Pre-click micro-drift (iteration 2 fix): the click event fires at RELEASE time, so its
+  // approach staleness (tracker.ts:86 flags >350ms since the last pointer move) includes
+  // the reading pause AND the click hold — the brief's pause-then-click crossed 350ms on
+  // both clicks (iteration 1: bh.no_approach_multi). A human never holds the cursor
+  // perfectly still while reading: two ≤1.5px drift moves right before pressing keep the
+  // approach fresh and add real pointer micro-jitter.
+  const microDrift = async (at) => {
+    for (let i = 0; i < 2; i++) {
+      await sleep(pick(40, 120));
+      await cdpMove(cdp, at.x + (rng() - 0.5) * 3, at.y + (rng() - 0.5) * 3);
+    }
+  };
+
+  // 1. curved approach to the button with hover pause, then OFF-CENTER click
+  //    (click point at 30-60% offset within the button bounds, per spec §5.1)
+  let cur = { x: 30, y: 30 };
+  const bpts = addTremor(bezierPath(cur, { x: RT_GEOMETRY.btn.x + RT_GEOMETRY.btn.w * pick(0.3, 0.6), y: RT_GEOMETRY.btn.y + RT_GEOMETRY.btn.h * pick(0.3, 0.6) }, { segments: 28, overshootPx: 12, rng }), rng);
+  await cdpMove(cdp, bpts[0].x, bpts[0].y);
+  const dts = humanizeTimings(bpts.length - 1, rng, { minMs: 12, maxMs: 24 });
+  for (let i = 1; i < bpts.length; i++) { await sleep(dts[i - 1]); await cdpMove(cdp, bpts[i].x, bpts[i].y); }
+  await sleep(pick(150, 320)); // reading pause (fresh approach re-established below)
+  await microDrift(bpts[bpts.length - 1]);
+  await cdpClick(cdp, bpts[bpts.length - 1].x, bpts[bpts.length - 1].y, { holdMs: pick(80, 150) });
+  cur = bpts[bpts.length - 1];
+
+  // 2. curved move to the mail field, click it, humanized typing.
+  //    Click point offset inside the field: an exact-center hit is the robot tell
+  //    bh.center_clicks measures (1.5px tolerance, tracker.ts:102-103), and no careful
+  //    human lands the cursor on the mathematical center of a text field.
+  const m = centers().mail;
+  const mtgt = { x: m.x + RT_GEOMETRY.mail.w * (pick(0.3, 0.7) - 0.5), y: m.y + RT_GEOMETRY.mail.h * (pick(0.3, 0.7) - 0.5) };
+  const mpts = addTremor(bezierPath(cur, mtgt, { segments: 24, overshootPx: 8, rng }), rng);
+  const mdts = humanizeTimings(mpts.length - 1, rng, { minMs: 12, maxMs: 24 });
+  for (let i = 1; i < mpts.length; i++) { await sleep(mdts[i - 1]); await cdpMove(cdp, mpts[i].x, mpts[i].y); }
+  await sleep(pick(120, 320));
+  await microDrift(mpts[mpts.length - 1]);
+  await cdpClick(cdp, mpts[mpts.length - 1].x, mpts[mpts.length - 1].y, { holdMs: pick(80, 150) });
+  cur = mpts[mpts.length - 1];
+  await cdpKeyRun(cdp, 'human@ok.dev', { holdMsFn: () => pick(80, 220), gapMsFn: () => pick(70, 220) });
+
+  // 3. real wheel scrolling
+  for (let i = 0; i < 3; i++) { await cdpWheel(cdp, 200, 500, pick(80, 240)); await sleep(pick(100, 300)); }
+
+  // 4. eased humanized slider drag with tremor + overshoot correction.
+  //    The grab is preceded by a real curved reach: the baseline's single teleport-style
+  //    cdpMove leaves <2 approach-ring entries within 600ms → hasRecentApproach=false →
+  //    sl.no_approach (iteration 0; same mechanism slider-evasion proves). A human reaching
+  //    for a 28px thumb never teleports onto it (tracker.ts:167-173).
+  const t = centers().thumb;
+  const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
+  const apts = addTremor(bezierPath(cur, { x: t.x, y: t.y }, { segments: 24, overshootPx: 0, rng }), rng);
+  const adts = humanizeTimings(apts.length - 1, rng, { minMs: 12, maxMs: 24 });
+  for (let i = 1; i < apts.length; i++) { await sleep(adts[i - 1]); await cdpMove(cdp, apts[i].x, apts[i].y); }
+  await sleep(pick(150, 400)); // grasp pause at thumb
+  // 30-point drag path → 31 recorded trail points (start + 29 moves + release): decoder.ts:260
+  // suppresses uniform-dt only at >=32 points, so 31 keeps the server-side dt-cadence check
+  // ACTIVE and passing on genuinely humanized dt (same rationale as slider-evasion's 31-point
+  // trail; baseline's 45 segments → 51 points would have hidden dt from the server).
+  const tpts = addTremor(
+    bezierPath({ x: t.x, y: t.y }, { x: t.x + usable, y: t.y }, { segments: 25, overshootPx: 14, rng }),
+    rng, { ampPx: 1.5, walkPx: 2 }
+  );
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: tpts[0].x, y: tpts[0].y, button: 'left', buttons: 1, clickCount: 1 });
+  const tdts = humanizeTimings(tpts.length - 1, rng, { minMs: 10, maxMs: 30 });
+  for (let i = 1; i < tpts.length; i++) { await sleep(tdts[i - 1]); await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tpts[i].x, y: tpts[i].y, button: 'left', buttons: 1 }); }
+  await sleep(pick(60, 120));
+  const tl = tpts[tpts.length - 1];
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: tl.x, y: tl.y, button: 'left', buttons: 0, clickCount: 1 });
+
+  await waitBehaviorStable(page);
+  const r = await snapshotOf(page);
+  await context.close();
+  return r;
+}
+
+SCENARIOS.push({
+  id: 'humanized-bezier',
+  spec: {
+    expectedVerdict: { never: 'BOT_OR_AI' },
+    // calibrated 2026-12-19: stealth-patched context leaves auto.headless_ua (40) as the
+    // only environment code → SUSPICIOUS; zero bh.*/sl.* codes observed across runs (see
+    // task-7 report for the full tuning trail from the brief's plain-context baseline).
+    forbiddenCodePrefixes: ['bh.', 'sl.'],
+    softCodes: []
+  },
+  run: runHumanizedBezier
+});
+
 // ---------- 5. entrypoint ----------
 
 // Carried from the Task 1 review: verdictMeets is fail-open on the threshold
