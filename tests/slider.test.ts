@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest';
+import { analyzeSliderTrajectory, createSliderSession } from '../src/sdk/behavior/slider';
+import type { SliderPoint, SliderReport } from '../src/sdk/types';
+
+describe('behavior/slider', () => {
+  it('scores a realistic curved human drag high (>70)', () => {
+    let reported: SliderReport | null = null;
+    const session = createSliderSession(220, (r) => {
+      reported = r;
+    });
+
+    // Ease-in-out curve with slight natural Y drift & slight overshoot
+    session.start(10, 40, 1000);
+    const totalSteps = 28;
+    for (let i = 1; i <= totalSteps; i++) {
+      const p = i / totalSteps;
+      const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      const overshoot = i === totalSteps - 2 ? 4 : i === totalSteps - 1 ? 2 : 0;
+      const x = 10 + eased * 220 + overshoot;
+      const y = 40 + Math.sin(p * Math.PI * 2.5) * 3.5 + (i % 3 === 0 ? 0.8 : -0.4);
+      const t = 1000 + i * 24 + (i % 4) * 3;
+      session.move(x, y, t);
+    }
+    const report = session.end(230, 41.2, 1740);
+
+    expect(reported).toEqual(report);
+    expect(report.completed).toBe(true);
+    expect(report.humanScore).toBeGreaterThanOrEqual(70);
+    expect(report.yDeviationStd).toBeGreaterThan(0.5);
+    expect(report.compactTrail.length).toBeLessThanOrEqual(32);
+  });
+
+  it('penalizes robotic constant-speed zero-jitter linear drag (<45)', () => {
+    const session = createSliderSession(220);
+    session.start(0, 50, 1000);
+    for (let i = 1; i <= 20; i++) {
+      session.move(i * 11, 50, 1000 + i * 10);
+    }
+    const report = session.end(220, 50, 1210);
+
+    expect(report.completed).toBe(true);
+    expect(report.yDeviationStd).toBe(0);
+    expect(report.humanScore).toBeLessThan(45);
+  });
+
+  it('penalizes instant teleport drag (<30)', () => {
+    const session = createSliderSession(200);
+    session.start(0, 0, 1000);
+    const report = session.end(200, 0, 1015);
+    expect(report.durationMs).toBe(15);
+    expect(report.humanScore).toBeLessThan(30);
+  });
+
+  it('handles edge cases: <2 points, move before start, downsampling >32 points, and incomplete distance', () => {
+    const emptyReport = analyzeSliderTrajectory([], 200);
+    expect(emptyReport.pointCount).toBe(0);
+    expect(emptyReport.completed).toBe(false);
+    expect(emptyReport.humanScore).toBe(0);
+    expect(emptyReport.compactTrail).toEqual([]);
+
+    const singleReport = analyzeSliderTrajectory([{ x: 10, y: 20, t: 1000 }], 200);
+    expect(singleReport.pointCount).toBe(1);
+    expect(singleReport.completed).toBe(false);
+    expect(singleReport.humanScore).toBe(0);
+
+    const session = createSliderSession(200);
+    // move before start is ignored
+    session.move(50, 50, 1010);
+    expect(session.getPoints()).toEqual([]);
+
+    // > 32 points should downsample compactTrail to 32 while keeping all points
+    const manyPoints: SliderPoint[] = [];
+    for (let i = 0; i < 60; i++) {
+      manyPoints.push({ x: i * 2, y: 10 + Math.sin(i / 4) * 2, t: 1000 + i * 15 });
+    }
+    const manyReport = analyzeSliderTrajectory(manyPoints, 200);
+    expect(manyReport.pointCount).toBe(60);
+    expect(manyReport.points.length).toBe(60);
+    expect(manyReport.compactTrail.length).toBe(32);
+    expect(manyReport.completed).toBe(false);
+  });
+});
