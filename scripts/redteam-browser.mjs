@@ -187,7 +187,11 @@ export function startServer(port = 0) {
 
 export async function launchChromium() {
   let playwright;
-  try { playwright = await import('playwright'); }
+  // Non-literal specifier keeps vite/vitest from resolving playwright at
+  // transform time — it is an ad-hoc dependency (--no-save) and must stay
+  // optional at unit-test time (the catch below handles its absence).
+  const spec = 'play' + 'wright';
+  try { playwright = await import(spec); }
   catch {
     console.error('[xxf-redteam] Playwright is not installed. Run: npm install --no-save --no-package-lock playwright && npx playwright install chromium');
     process.exit(1);
