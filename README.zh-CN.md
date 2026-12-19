@@ -7,10 +7,10 @@
 [![CI](https://github.com/iannil/xxf/actions/workflows/ci.yml/badge.svg)](https://github.com/iannil/xxf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/iannil/xxf?style=flat-square)](https://github.com/iannil/xxf/stargazers)
-[![Version: v1.9.0](https://img.shields.io/badge/version-v1.9.0-3178c6?style=flat-square)](./package.json)
+[![Version: v1.10.0](https://img.shields.io/badge/version-v1.10.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
-[![Client Gzip: 21.4 kB](https://img.shields.io/badge/client%20gzip-21.4%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
-[![Server Gzip: 12.4 kB](https://img.shields.io/badge/server%20gzip-12.4%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
+[![Client Gzip: 21.7 KiB](https://img.shields.io/badge/client%20gzip-21.7%20KiB-0284c7?style=flat-square)](#实测基准与验证门禁)
+[![Server Gzip: 13.2 KiB](https://img.shields.io/badge/server%20gzip-13.2%20KiB-0284c7?style=flat-square)](#实测基准与验证门禁)
 [![Tests: 178 Passing](https://img.shields.io/badge/tests-178%20passing-22c55e?style=flat-square)](#实测基准与验证门禁)
 
 ![小旋风 XXF v1.1 风控实验室识别加噪滑块脚本并完成联合验签](./assets/demo-preview-zh.png)
@@ -36,7 +36,7 @@ npm run dev
 ### 2. 在浏览器与 Node.js / Edge 中集成（独立 `./client` 与 `./server` 子路径）
 
 ```ts
-// 浏览器端（零解码器物理隔离，21.4 kB gzip）
+// 浏览器端（零解码器物理隔离，21.7 KiB gzip）
 import { createRiskSDK } from 'xxf-risk-sdk/client';
 
 const sdk = createRiskSDK({
@@ -55,7 +55,7 @@ await fetch('/api/checkout', sdk.attachHeaders(
   { challenge: serverNonce, bind: 'POST:/api/checkout' }
 ));
 
-// 服务端 / Edge（Node >= 20 / Cloudflare Workers / Vercel Edge / Bun / Deno，12.4 kB gzip）
+// 服务端 / Edge（Node >= 20 / Cloudflare Workers / Vercel Edge / Bun / Deno，13.2 KiB gzip）
 import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server';
 
 const res = await verifyRiskHeaders(
@@ -103,7 +103,7 @@ npm run verify:obfuscated
 - **设备 UID 抗漂移 + 无状态指纹相似度比对** — `screen` / `navigator` / `canvas` / `webgl` / `audio` 稳定硬件核与深色模式、横竖屏、浏览器 DPR 缩放、Dock 调整、浏览器小版本升级及随机噪点（Farbling）解耦，并提供无状态 `compareFingerprints` 识别外接屏等局部变动。
 - **生产零音频占流、大对象瘦身与评分预言机隐藏** — 生产模式采用 `OfflineAudioContext` + `DynamicsCompressorNode`、零 DOM 侵入 Canvas 字体测宽、省略大体积 `dataUrl`/`waveformPreview`、支持 `nonBlockingCollectors` 加速 `ready()`，并默认隐藏 `window.__xxfModule.getSnapshot` 防止代理读取实时评分调参。另支持 `enableCdpConsoleProbe: true` 在高安全场景（支付确认页等无调试预期的页面）显式开启 CDP Runtime.enable 侧信道探针（45 分 `auto.cdp_runtime`）；默认生产关闭——开 DevTools 的真人开发者会误中该信号。
 - **服务端 Fail-Closed 联合验签与 HTTP↔JS 跨层校验** — 纯 TS SHA-256-CTR + 128-bit HMAC-SHA256 + CRC32，内置 16 KB `maxTokenBytes` 防 CPU DoS、`{ k2, k1 }` 密钥轮换、HTTP 头与 JS 环境跨层比对、`ua.am` 独立还原、`persistedUid` 漂移检测、Redis 防重放与滑块轨迹复算。
-- **零运行时依赖，支持 `./client` 与 `./server` 边缘部署** — `package.json` 零 runtime `dependencies`，`xxf-risk-sdk/client`（`21.4 kB` gzip）物理隔离解码器，`xxf-risk-sdk/server`（`12.4 kB` gzip）零 DOM 依赖原生运行于 Node 20+、Cloudflare Workers、Vercel Edge、Bun 与 Deno。
+- **零运行时依赖，支持 `./client` 与 `./server` 边缘部署** — `package.json` 零 runtime `dependencies`，`xxf-risk-sdk/client`（`21.7 KiB` gzip）物理隔离解码器，`xxf-risk-sdk/server`（`13.2 KiB` gzip）零 DOM 依赖原生运行于 Node 20+、Cloudflare Workers、Vercel Edge、Bun 与 Deno。
 
 ---
 
@@ -129,9 +129,11 @@ flowchart LR
 | 方式 | 入口 / 产物 | 适用场景 |
 |---|---|---|
 | **交互式实验室** | `npm run dev`（`http://localhost:5173`） | 实时调试波形、加噪滑块对抗、原因码与在线 `verifyRiskHeaders` |
-| **浏览器独立包** | `import { createRiskSDK } from 'xxf-risk-sdk/client'`（`21.4 kB` gzip） | 现代前端工程（物理剥离解码器，零验证逻辑泄漏） |
-| **服务端 / Edge 独立包** | `import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server'`（`12.4 kB` gzip） | Node 20+、Cloudflare Workers、Vercel Edge、Bun、Deno（零 DOM 依赖） |
-| **单文件 `<script>`** | `dist/obfuscated/xxf.min.js`（`26.3 kB` gzip） | 免构建 CDN 直插（构建期密钥注入、解码器剥离、隐藏评分预言机、严格 CSP） |
+| **浏览器独立包** | `import { createRiskSDK } from 'xxf-risk-sdk/client'`（`21.7 KiB` gzip） | 现代前端工程（物理剥离解码器，零验证逻辑泄漏） |
+| **服务端 / Edge 独立包** | `import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server'`（`13.2 KiB` gzip） | Node 20+、Cloudflare Workers、Vercel Edge、Bun、Deno（零 DOM 依赖） |
+| **单文件 `<script>`** | `dist/obfuscated/xxf.min.js`（`~26.9 KiB` gzip） | 免构建 CDN 直插（构建期密钥注入、解码器剥离、隐藏评分预言机、严格 CSP） |
+
+> **混淆档位：** 单文件产物默认为 RC4 快档（~2ms 构建）；高摩擦部署可在构建期追加 `--profile=hardened` 开启控制流平坦化（实测代价见 [THREAT-MODEL ADR](./THREAT-MODEL.md)）。
 
 ---
 
@@ -142,7 +144,7 @@ flowchart LR
 | 指标 | 实测结果 | 复现命令 |
 |---|---|---|
 | **全量冷构建耗时**（`sdk` + `client/server` + `demo` + `obfuscated`） | `~38 ms` | `npm run build:all -- --clean` |
-| **产物体积（gzip）** | `./client` `21.4 kB` · `./server` `12.4 kB` · 全量 IIFE `25.6 kB` · 混淆包 `26.3 kB` | `npm run build:all` |
+| **产物体积（gzip）** | `./client` `21.7 KiB` · `./server` `13.2 KiB` · 全量 IIFE `25.6 kB` · 混淆包 `~26.9 KiB` | `npm run build:all` |
 | **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `17` 文件 / `178` 用例全通过（Node 20 / 22 / 24） | `npm test` |
 | **红蓝对抗 TPR / FPR 矩阵（含真实 DOM 事件流回放）** | `0.0% FPR`（`0/11` 真人）· `100.0% TPR`（`15/15` 攻击） | `npm run bench:detection` |
 | **真实红队矩阵（实时 Playwright/CDP）** | `14/14` 门禁 — 11 个攻击场景全部实时闭合 · v1.7.0 闭合 ring-stuffing-dom / entropy-dilution，v1.8.0 以按压形状检测闭合 ring-stuffing-cdp，见 [THREAT-MODEL.md](THREAT-MODEL.md) · 2 个人类化对照组（鼠标 + 触屏）`0` 行为码 · 1 个洪泛对照（FPR 哨兵）`0` 行为码 | `npm run redteam:browsers` |
@@ -213,6 +215,7 @@ npm run prepublishOnly
 
 ## 版本记录
 
+- **v1.10.0** — 混淆档位决策：全量实测（门禁矩阵 + RE 探针）后维持 RC4 快档，数据见 THREAT-MODEL ADR；体积徽章重测回填。
 - **v1.9.0** — 密钥管理加固:默认密钥显式警告(P0)+ 会话派生密钥(issueSessionKey + deriveSession,主密钥离开 bundle,服务端零密钥存储,按 kid 限流/观测/轮换)。
 - **v1.8.0** — 灌料按压形状检测（bh.ring_stuffing）：最后一个钉住洞（ring-stuffing-cdp，trusted 通道灌料）闭合；灌料节奏本身成为检测信号。
 - **v1.7.0** — tracker 信任门 + 熵尾窗：事件洪灌洗码两洞闭合（`ring-stuffing-dom` / `entropy-dilution`），`ring-stuffing-cdp` 保持钉住（详见 [THREAT-MODEL.md](./THREAT-MODEL.md)）。

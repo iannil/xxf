@@ -51,3 +51,27 @@
 - touch 自适应合成残余:平滑曲率 y + 抖动 x + 均匀 dt 的 touch 机器人可逃脱 dt 系(已 mouse-only)与几何系检测——ACCEPTED-bounded,与 mouse 上伪造 dtCv ≥ 0.08 同级(需主动合成自洽数据)。
 - ACCEPTED 残余:`bh.bh` 盲信任(原始事件流超 token 预算;客户端 tracker + 服务端 slider 重导分层覆盖主要画像)。
 - 已落地(v1.9.0):会话派生密钥——sessionKey = HMAC(serverSecret, 'xxf-session-v1:' ‖ appKey ‖ windowStart ‖ nc),bundle 不含主密钥,服务端零密钥存储;发 key 端点天然公开 → 客户端铸造能力不消灭(边界保留),收益在运营面:轮换/按 kid 限流/观测/按窗失效。
+
+## 混淆档位决策 ADR(2026-12-19)
+
+**决策:维持快档,`--profile=hardened` 为可选高摩擦档**(判据 C1-C5 真值表,预定规则「全真才转正」:C1 红队零锁码漂移 = 满足 / C2 e2e 全绿 = 满足 / C3 verify:obfuscated 双档通过 = 满足 / C4 hardened gzip ≤ 2× 快档 = 不满足(实测 4.80×)/ C5 hardened RE 暴露严格低于快档 = 不满足(三档均 FULL HIT)→ 5 项未全真,不转正)
+
+实测数据(Task 1/2):
+
+| 指标 | 快档 | hardened |
+| --- | --- | --- |
+| 构建耗时(中位,3 次) | 38.73ms | 735.65ms |
+| xxf.min.js raw / gzip | 68,550 B / 27,549 B | 368,632 B / 132,122 B |
+| verify:obfuscated | 通过 | 通过 |
+| 红队 14/14 | 通过 | 通过(×3,零锁码漂移) |
+| e2e | 通过 | 通过(chromium + firefox + webkit 各 24/24;本地 firefox 仅需 `CFFIXED_USER_HOME` 环境变量,系 macOS 27 工具链问题而非产物缺陷) |
+
+- C4 细节:hardened raw 5.38×、gzip 4.80× 快档,远超预定 2× 线;hardened 单次构建 ~0.7–0.8s,远低于预期的 >60s 风险——代价在体积,不在构建时间。
+- sdk client/server 产物两档字节一致(55,811 / 32,919 B raw):profile 只影响混淆阶段,子路径产物不受档位选择影响。
+
+RE 探针(固定 ≤15 次 rea 调用/档,目标:ring-stuffing 谓词 + 400ms/100ms/0.35 三阈值):
+- plain + shipped map:即时全命中(RE 免费实证——plain 发布面接受事实;rea 1/15)。
+- 快档:**FULL HIT**(rea 2/15)——数值谓词(`<=400` / `>=3` / `<100` / `<.35`)明文可 grep、控制流线性可读;守卫字符串需 ~30 行静态 RC4 重实现解出(硬编码 key + 固定旋转 32),解出后 `bh.ring_stuffing` 等自述性信号名直接泄露。
+- hardened:**FULL HIT**(rea 2/15)——谓词两个活克隆均纯静态还原,但攻击者成本实质更高:需识别十六进制字面量(`0x190`=400)、暴力破解校验和驱动的 4,174 项字符串表旋转、重实现 per-call-keyed RC4 + 自定义 base64 解码器、解开 2–3 层表达式级算子派发(`a<=b` / `a<b` / `a>=b` 字符串键映射),并剔除死代码注入克隆与 opaque-predicate 诱饵,同样的可读性要在此之后才回归(攻击者草稿码 ~30 行 → ~150 行)。注意:hardened 构建不含 switch 状态机(`switch(` 出现 0 次)——本档「平坦化」为表达式级算子派发 + 死代码克隆注入 + 不透明谓词,非语句级状态机。结论:三档对静态攻击者均 FULL-HIT,混淆改变的是攻击者成本(快档分钟级 → hardened 需先解表再读逻辑),不是秘密性。
+
+诚实边界:混淆是 T3 入门级阻力;平坦化提高的是攻击者定制规避的边际成本,不改变任何信任边界。探针 `recover_javascript_sources`(Wakaru)在三档均记录为 capability_unavailable——系宿主缺其后端二进制的环境限制,非档位性质;Wakaru 对各档的恢复效果未测、未知,不得据此宣称任一档「抗 Wakaru 恢复」。selfDefending/反调试保持关闭(既有取舍)。

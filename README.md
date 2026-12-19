@@ -7,10 +7,10 @@ English | [简体中文](./README.zh-CN.md)
 [![CI](https://github.com/iannil/xxf/actions/workflows/ci.yml/badge.svg)](https://github.com/iannil/xxf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/iannil/xxf?style=flat-square)](https://github.com/iannil/xxf/stargazers)
-[![Version: v1.9.0](https://img.shields.io/badge/version-v1.9.0-3178c6?style=flat-square)](./package.json)
+[![Version: v1.10.0](https://img.shields.io/badge/version-v1.10.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
-[![Client Gzip: 21.4 kB](https://img.shields.io/badge/client%20gzip-21.4%20kB-0284c7?style=flat-square)](#verified-benchmarks)
-[![Server Gzip: 12.4 kB](https://img.shields.io/badge/server%20gzip-12.4%20kB-0284c7?style=flat-square)](#verified-benchmarks)
+[![Client Gzip: 21.7 KiB](https://img.shields.io/badge/client%20gzip-21.7%20KiB-0284c7?style=flat-square)](#verified-benchmarks)
+[![Server Gzip: 13.2 KiB](https://img.shields.io/badge/server%20gzip-13.2%20KiB-0284c7?style=flat-square)](#verified-benchmarks)
 [![Tests: 178 Passing](https://img.shields.io/badge/tests-178%20passing-22c55e?style=flat-square)](#verified-benchmarks)
 
 ![XXF v1.1 Risk Lab catching a white-noise slider bot and verifying signed risk headers](./assets/demo-preview.png)
@@ -36,7 +36,7 @@ npm run dev
 ### 2. Integrate in Browser + Node.js / Edge (Dedicated `./client` & `./server` Subpaths)
 
 ```ts
-// Browser (decoder physically excluded, 21.4 kB gzip)
+// Browser (decoder physically excluded, 21.7 KiB gzip)
 import { createRiskSDK } from 'xxf-risk-sdk/client';
 
 const sdk = createRiskSDK({
@@ -55,7 +55,7 @@ await fetch('/api/checkout', sdk.attachHeaders(
   { challenge: serverNonce, bind: 'POST:/api/checkout' }
 ));
 
-// Server / Edge (Node >= 20, Cloudflare Workers, Vercel Edge, Bun, Deno — 12.4 kB gzip)
+// Server / Edge (Node >= 20, Cloudflare Workers, Vercel Edge, Bun, Deno — 13.2 KiB gzip)
 import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server';
 
 const res = await verifyRiskHeaders(
@@ -103,7 +103,7 @@ Works out of the box? ⭐ [Star `iannil/xxf`](https://github.com/iannil/xxf) —
 - **Keep device UIDs stable + stateless drift similarity** — separates hardware kernels (`screen`, `navigator`, `canvas`, `webgl`, `audio`) from dark-mode toggles, phone rotation, browser DPR zoom, Dock resize, minor UA patches, and farbling noise, paired with stateless `compareFingerprints()`.
 - **Production slimming, zero audio hijack & hidden scoring oracle** — production mode uses `OfflineAudioContext` + `DynamicsCompressorNode`, zero-DOM Canvas font probing, omits bulky `dataUrl`/`waveformPreview`, supports `nonBlockingCollectors`, and hides `window.__xxfModule.getSnapshot` by default so agents cannot read live scores. It also supports `enableCdpConsoleProbe: true` for high-security scenes (payment confirmation pages etc.): the CDP Runtime.enable side-channel probe (`auto.cdp_runtime`, 45 pts) stays off in production by default because real developers with DevTools open would trip it.
 - **Fail-closed server verification & HTTP↔JS cross-layer checks** — pure-TS SHA-256-CTR + 128-bit HMAC-SHA256 + CRC32 with 16 KB `maxTokenBytes` CPU DoS guard, `{ k2, k1 }` key rotation, HTTP header vs JS environment verification, independent `ua.am` bitmask reconciliation, `persistedUid` drift surfacing, Redis replay defense, and slider trail recomputation.
-- **Zero runtime dependencies, dedicated `./client` & `./server` edge subpaths** — empty `dependencies` in `package.json`, `21.4 kB` gzipped `./client` (zero decoder) and `12.4 kB` gzipped `./server` (zero DOM, Node 20+ / Cloudflare Workers / Vercel Edge / Bun / Deno ready).
+- **Zero runtime dependencies, dedicated `./client` & `./server` edge subpaths** — empty `dependencies` in `package.json`, `21.7 KiB` gzipped `./client` (zero decoder) and `13.2 KiB` gzipped `./server` (zero DOM, Node 20+ / Cloudflare Workers / Vercel Edge / Bun / Deno ready).
 
 ---
 
@@ -129,9 +129,11 @@ flowchart LR
 | Mode | Entry / Artifact | Best for |
 |---|---|---|
 | **Interactive Lab** | `npm run dev` (`http://localhost:5173`) | Inspecting waveforms, noise-bot sliders, reason codes & live `verifyRiskHeaders` |
-| **Browser Subpath** | `import { createRiskSDK } from 'xxf-risk-sdk/client'` (`21.4 kB` gzip) | Frontend apps with physical decoder exclusion |
-| **Server / Edge Subpath** | `import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server'` (`12.4 kB` gzip) | Node 20+, Cloudflare Workers, Vercel Edge, Bun & Deno (zero DOM deps) |
-| **Drop-in `<script>`** | `dist/obfuscated/xxf.min.js` (`26.3 kB` gzip) | Zero-build CDN deploy with build-time secret injection, stripped decoder & hidden scoring oracle |
+| **Browser Subpath** | `import { createRiskSDK } from 'xxf-risk-sdk/client'` (`21.7 KiB` gzip) | Frontend apps with physical decoder exclusion |
+| **Server / Edge Subpath** | `import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server'` (`13.2 KiB` gzip) | Node 20+, Cloudflare Workers, Vercel Edge, Bun & Deno (zero DOM deps) |
+| **Drop-in `<script>`** | `dist/obfuscated/xxf.min.js` (`~26.9 KiB` gzip) | Zero-build CDN deploy with build-time secret injection, stripped decoder & hidden scoring oracle |
+
+> **Obfuscation tier:** the single-file bundle defaults to the RC4 fast tier (~2 ms build); high-friction deployments can opt into control-flow flattening with `--profile=hardened` at build time — measured cost in the [THREAT-MODEL ADR](./THREAT-MODEL.md).
 
 ---
 
@@ -142,7 +144,7 @@ Self-reported measurements on **2026-12-19** (Node 24 / Apple Silicon & GitHub A
 | Metric | Result | Reproducible Command |
 |---|---|---|
 | **Clean full build** (`sdk` + `client/server` + `demo` + `obfuscated`) | `~38 ms` | `npm run build:all -- --clean` |
-| **Bundle size (gzip)** | `./client` `21.4 kB` · `./server` `12.4 kB` · IIFE `25.6 kB` · obfuscated `26.3 kB` | `npm run build:all` |
+| **Bundle size (gzip)** | `./client` `21.7 KiB` · `./server` `13.2 KiB` · IIFE `25.6 kB` · obfuscated `~26.9 KiB` | `npm run build:all` |
 | **Unit, PBT, 500-drag fuzz & invariants** | `17` files / `178` passing (Node 20, 22, 24) | `npm test` |
 | **Adversarial TPR / FPR matrix (incl. real DOM event replays)** | `0.0% FPR` (`0/11` benign) · `100.0% TPR` (`15/15` attacks) | `npm run bench:detection` |
 | **Real red-team matrix (live Playwright/CDP)** | `14/14` gate — 11 attack scenarios all closed live · v1.7.0 closed ring-stuffing-dom / entropy-dilution, v1.8.0 closed ring-stuffing-cdp (press-shape detection), see [THREAT-MODEL.md](THREAT-MODEL.md) · 2 humanized controls (mouse + touch): `0` behavioral codes · 1 flood control (FPR sentinel): `0` behavioral codes | `npm run redteam:browsers` |
@@ -213,6 +215,7 @@ Released under the [MIT License](./LICENSE).
 
 ## Version History
 
+- **v1.10.0** — obfuscation-tier decision: after full measurement (gate matrix + RE probe), the RC4 fast tier stays default — data in the THREAT-MODEL ADR; size badges re-measured and backfilled.
 - **v1.9.0** — key-management hardening: explicit default-secretKey warnings (P0) + session-derived keys (issueSessionKey + deriveSession, master secret off the bundle, zero server-side key storage, per-kid rate-limiting/observability/rotation).
 - **v1.8.0** — ring-stuffing press-shape detection (bh.ring_stuffing): the last pinned hole (ring-stuffing-cdp, trusted-channel stuffing) closed; stuffing cadence is now itself the signal.
 - **v1.7.0** — tracker trust gate + trailing-window entropy: two event-flood laundering holes closed (`ring-stuffing-dom` / `entropy-dilution`); `ring-stuffing-cdp` stays pinned (see [THREAT-MODEL.md](./THREAT-MODEL.md)).
