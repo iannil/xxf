@@ -4,7 +4,7 @@ import { clamp, round, stddev } from '../core/utils';
 /** Raw-trail dt coefficient-of-variation threshold below which slider cadence counts as uniform. */
 export const UNIFORM_DT_CV_THRESHOLD = 0.08;
 
-export interface SliderAnalysisContext { approachedBeforeDrag?: boolean; ignoreUniformDt?: boolean; zeroMvFlags?: ReadonlyArray<number>; }
+export interface SliderAnalysisContext { approachedBeforeDrag?: boolean; ignoreUniformDt?: boolean; isTouch?: boolean; zeroMvFlags?: ReadonlyArray<number>; }
 
 /** Shared index picker so per-point side channels (e.g. zeroMvFlags) stay row-aligned with compactTrail. */
 export function pickIndices(n: number, max: number): number[] {
@@ -100,7 +100,10 @@ export function analyzeSliderTrajectory(
   else if (yDeviationStd > 0 && yDeviationStd < 0.4) score += 8;
   else if (yDeviationStd === 0 && activeCount >= 6) anomalies.push('zero-y-jitter');
 
-  if (!context.ignoreUniformDt && dts.length >= 8 && dtCv < UNIFORM_DT_CV_THRESHOLD) { score -= 26; anomalies.push('uniform-dt-cadence'); }
+  // Uniform dt is a mouse-only signal: hand-driven mouse dt is irregular while scripted dt is
+  // uniform. Touch dt is compositor-cadence-driven (~16.7ms near-uniform) for humans and bots
+  // alike, so the check is gated off for touch trails (touch-FPR spec §1).
+  if (!context.ignoreUniformDt && !context.isTouch && dts.length >= 8 && dtCv < UNIFORM_DT_CV_THRESHOLD) { score -= 26; anomalies.push('uniform-dt-cadence'); }
   if (mvChecked >= 6 && zeroMovementRatio >= 0.8) { score -= 24; anomalies.push('zero-movement-delta'); }
   if (!approachedBeforeDrag) { score -= 20; anomalies.push('no-approach-before-drag'); }
   // Catch near-constant linear-X drags with high-frequency alternating synthetic Y white noise
@@ -157,7 +160,8 @@ export function createSliderSession(
     },
     end(x, y, t) {
       pts.push({ x, y, t: ts(t) }); mvFlags.push(-1); started = false;
-      const r = analyzeSliderTrajectory(pts, targetDistance, 8, { approachedBeforeDrag: approached });
+      const r = analyzeSliderTrajectory(pts, targetDistance, 8, { approachedBeforeDrag: approached, isTouch });
+      r.isTouch = isTouch;
       if (!isTouch && mvFlags.some((v) => v >= 0)) {
         r.zeroMvFlags = pickIndices(pts.length, 32).map((i) => mvFlags[i] ?? -1);
       }

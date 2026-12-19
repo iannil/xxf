@@ -101,6 +101,8 @@ export interface SliderReport {
   approachRing?: Array<[number, number, number]> | null;
   /** Per-point hardware-movement flags, row-aligned with compactTrail via pickIndices: 1 = movementX/Y known zero, 0 = known non-zero, -1 = unknown. */
   zeroMvFlags?: number[];
+  /** True when the trail was captured from a touch/pen pointer. Uniform-dt is mouse-only: touch dt is compositor-cadence-driven. */
+  isTouch?: boolean;
   compactTrail: Array<[number, number, number]>; points: SliderPoint[];
 }
 export interface SliderSession {

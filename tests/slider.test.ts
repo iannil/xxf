@@ -103,3 +103,52 @@ describe('behavior/slider', () => {
     expect(report.humanScore).toBeLessThan(45);
   });
 });
+
+// Real-device-form touch trail: compositor-cadence dt (16.7ms, integer-rounded),
+// eased X over 210px, single-hump bezier Y (±3.5px). No mx/my — touch has no
+// hardware movement deltas. This is the FPR measurement shape (touch-FPR spec §2.1).
+function realDeviceTouchTrail(): SliderPoint[] {
+  const pts: SliderPoint[] = [{ x: 10, y: 40, t: 1000 }];
+  const totalSteps = 28;
+  for (let i = 1; i <= totalSteps; i++) {
+    const p = i / totalSteps;
+    const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    pts.push({
+      x: 10 + eased * 210,
+      y: 40 + Math.sin(p * Math.PI) * 3.5,
+      t: 1000 + Math.round(i * 16.7)
+    });
+  }
+  return pts;
+}
+
+describe('touch FPR — uniform-dt is a mouse-only signal (v1.5.0)', () => {
+  const trail = realDeviceTouchTrail();
+
+  it('MEASUREMENT (pre-fix pin): a real-device-form touch trail trips uniform-dt-cadence under the legacy context', () => {
+    // dtCv from integer-rounded 16.7ms cadence ≈ 0.03 < 0.08 → the dtCv-only check
+    // (slider.ts:103) fires on what a real phone produces. If this EVER fails,
+    // the analyzer has unseen gating and the fix premise is wrong — STOP per spec §2.1.
+    const r = analyzeSliderTrajectory(trail, 210, 8, { approachedBeforeDrag: true });
+    expect(r.dtCv).toBeLessThan(0.08);
+    expect(r.anomalies).toContain('uniform-dt-cadence');
+    expect(r.humanScore).toBeGreaterThanOrEqual(60); // geometry is human-form; only the dt check fires
+  });
+
+  it('isTouch context gates the uniform-dt check; geometry checks stay armed', () => {
+    const r = analyzeSliderTrajectory(trail, 210, 8, { approachedBeforeDrag: true, isTouch: true });
+    expect(r.anomalies).not.toContain('uniform-dt-cadence');
+    expect(r.anomalies).toEqual([]);
+    expect(r.humanScore).toBeGreaterThanOrEqual(80);
+  });
+
+  it('mouse signal semantics preserved: jittered-dt touch stays clean, uniform-dt mouse still fires', () => {
+    // hand-jittered dt (10/11ms alternating) touch trail → dtCv >= 0.08 → nothing to gate, still clean
+    const jitterPts: SliderPoint[] = trail.map((p, i) => ({ ...p, t: 1000 + i * 10 + (i % 4 === 3 ? 1 : 0) }));
+    const rj = analyzeSliderTrajectory(jitterPts, 210, 8, { approachedBeforeDrag: true, isTouch: true });
+    expect(rj.anomalies).toEqual([]);
+    // mouse-form uniform-dt trail with isTouch false → check still runs (signal kept)
+    const rm = analyzeSliderTrajectory(trail, 210, 8, { approachedBeforeDrag: true, isTouch: false });
+    expect(rm.anomalies).toContain('uniform-dt-cadence');
+  });
+});

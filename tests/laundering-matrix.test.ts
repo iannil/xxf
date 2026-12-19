@@ -141,3 +141,44 @@ describe('laundering matrix — bounded & accepted trust boundaries (pinned curr
     expect(replay.error).toMatch(/Replayed/i);
   });
 });
+
+describe('laundering matrix — isTouch claim semantics (v1.5.0)', () => {
+  // 20-pt (NOT downsampled) uniform-dt touch-form trail, so the server-side uniform-dt
+  // check runs whenever it is not gated off. Payload humanScore is 45 (not 80): the
+  // server-reconstructed score for this trail is 26 armed / 32 gated, so a claim of 80
+  // would fail the independent humanScore-inflation gate (diff > 28, claim >= 50 vs
+  // server < 45) before the isTouch semantics under test could be observed.
+  const touchFormTrail = Array.from({ length: 20 }, (_, i) =>
+    (i === 0 ? [0, 0, 0] : [10, 0, 17]) as [number, number, number]);
+
+  it('CAUGHT: forging isTouch:false on a uniform-dt touch trail keeps the uniform-dt re-check armed', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: touchFormTrail, distanceX: 190, targetDistance: 190, completed: false,
+      humanScore: 45, dtCv: 0.02, isTouch: false
+    }, 'c'.repeat(32));
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.serverSliderReport?.anomalies).toContain('uniform-dt-cadence');
+    expect(res.verdict?.codes).toContain('sl.uniform_dt');
+  });
+
+  it('CAUGHT (pin): absent isTouch = legacy client = check as today (zero-regression)', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: touchFormTrail, distanceX: 190, targetDistance: 190, completed: false,
+      humanScore: 45, dtCv: 0.02
+    }, 'd'.repeat(32));
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.verdict?.codes).toContain('sl.uniform_dt');
+  });
+
+  it('honest isTouch:true skips the uniform-dt re-derivation; geometry layers unaffected', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: touchFormTrail, distanceX: 190, targetDistance: 190, completed: false,
+      humanScore: 45, dtCv: 0.02, isTouch: true
+    }, 'e'.repeat(32));
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.serverSliderReport?.anomalies).not.toContain('uniform-dt-cadence');
+  });
+});

@@ -322,8 +322,12 @@ export async function verifyRiskHeaders(
         // server check outright. Payloads predating dtCv keep the legacy fail-open suppression.
         const isDownsampled = trail.length >= 32;
         const rawDtCv = bh.sl.dtCv;
+        // isTouch === true skips the server-side uniform-dt re-derivation: touch dt is
+        // compositor-cadence-driven, uniformity is not discriminative there (mouse-only
+        // signal, touch-FPR spec §3.1). Absent/false = legacy client = check as today.
         const dtCadenceArtifact =
-          isDownsampled && (typeof rawDtCv !== 'number' || rawDtCv >= UNIFORM_DT_CV_THRESHOLD);
+          bh.sl.isTouch === true ||
+          (isDownsampled && (typeof rawDtCv !== 'number' || rawDtCv >= UNIFORM_DT_CV_THRESHOLD));
         // Re-derive approachedBeforeDrag from the serialized approach ring when present —
         // the exact tracker.hasRecentApproach predicate (>=2 entries within 600ms of the
         // pointerdown, one within 90px). Absent/null (touch, legacy payloads) falls back
