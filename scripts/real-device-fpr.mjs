@@ -252,8 +252,8 @@ const server = http.createServer((req, res) => {
   if (u === '/' ) {
     const q = new URL(req.url, 'http://x').searchParams;
     const fam = q.get('fam'), rep = Number(q.get('rep') || '1');
-    if (!fam) { // 无参数 → 首卡
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(renderCard(FAMILY_ORDER[0], 1)); return;
+    if (!fam) { // 无参数 → 跳到首卡(page JS 从 query 读 fam,缺参会让 payload family=null 被 400)
+      res.writeHead(303, { Location: '/?fam=' + FAMILY_ORDER[0] + '&rep=1' }); res.end(); return;
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(renderCard(fam, rep)); return;
   }
