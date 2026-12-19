@@ -308,6 +308,17 @@ git commit -m "docs(security): THREAT-MODEL.md — adversary tiers, evidence mat
 
 ---
 
+## 执行修正记录(2026-12-19,校准实测后)
+
+首轮 calibrate 触发预注册 STOP(touch-drag 零 `sl.*`,server 无会话)。诊断(task-1-report §8)判定为**场景伪影**而非 SDK 洞:harness thumb 未设 `touch-action: none` → 浏览器把拖动抢成滚动 → `pointercancel` 饿死 `pointerup` → 会话永不结束。对照臂(页面侧注入 `touch-action: none`)实测整链对 trusted touch 生效:客户端+服务端一致报 `sl.uniform_dt` + `sl.synthetic_trail`(humanScore 38;CDP touch 派发 dt 抖动远小于鼠标,uniform-dt 在 touch 上触发、鼠标上不触发)。按 spec §2.1 分支一与 §5(新场景最小接线)修正:
+
+- `runTouchDragSlider`:场景内注入 `touch-action: none`(模拟真实滑块,零共享页面改动);
+- `runSyntheticTap`:合成 tap 前先建立 trusted 参考位置并派发合成 pointermove,使 tap 成为 spec §2.2 描述的「瞬移点击」(首轮欠刺激:单击无位移)。
+
+修正后双轮重校准,仍按预注册规则锁定;push 等用户确认。
+
+---
+
 ## Self-Review 记录
 
 - **Spec 覆盖**:§2.1/§2.2 场景 → Task 1 Step 1-3 + Task 2 锁定;§2.1 预注册 STOP → Task 1 Step 4 判定规则;§2.3 null 决策 → THREAT-MODEL touch 表 + Global Constraints;§3 文档五段 → Task 3 Step 1 全文;§4 版本/门禁 → Task 3-4。§5 非目标:不动 tracker 守卫、不动 7 场景、不实现会话密钥 ✓
