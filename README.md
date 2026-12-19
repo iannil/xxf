@@ -7,7 +7,7 @@ English | [简体中文](./README.zh-CN.md)
 [![CI](https://github.com/iannil/xxf/actions/workflows/ci.yml/badge.svg)](https://github.com/iannil/xxf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/iannil/xxf?style=flat-square)](https://github.com/iannil/xxf/stargazers)
-[![Version: v1.10.0](https://img.shields.io/badge/version-v1.10.0-3178c6?style=flat-square)](./package.json)
+[![Version: v1.11.0](https://img.shields.io/badge/version-v1.11.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![Client Gzip: 21.7 KiB](https://img.shields.io/badge/client%20gzip-21.7%20KiB-0284c7?style=flat-square)](#verified-benchmarks)
 [![Server Gzip: 13.2 KiB](https://img.shields.io/badge/server%20gzip-13.2%20KiB-0284c7?style=flat-square)](#verified-benchmarks)
@@ -215,6 +215,7 @@ Released under the [MIT License](./LICENSE).
 
 ## Version History
 
+- **v1.11.0** — Real-device touch FPR evidence: 42 reps of genuine finger gestures on physical hardware (Redmi K60 Pro / Android 15 / Mi Browser) across four families under a pre-registered FP rule — A/B/C 32/32 zero behavior codes, D 10/10 `bh.zero_key_hold` (systematic soft-keyboard detection defect; 10 hits triangulated, fix-arc proposal in [THREAT-MODEL.md](./THREAT-MODEL.md)). Closes the v1.5.0 harness limitation; adds a dev-only measurement harness (never in CI).
 - **v1.10.0** — obfuscation-tier decision: after full measurement (gate matrix + RE probe), the RC4 fast tier stays default — data in the THREAT-MODEL ADR; size badges re-measured and backfilled.
 - **v1.9.0** — key-management hardening: explicit default-secretKey warnings (P0) + session-derived keys (issueSessionKey + deriveSession, master secret off the bundle, zero server-side key storage, per-kid rate-limiting/observability/rotation).
 - **v1.8.0** — ring-stuffing press-shape detection (bh.ring_stuffing): the last pinned hole (ring-stuffing-cdp, trusted-channel stuffing) closed; stuffing cadence is now itself the signal.

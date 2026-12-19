@@ -7,7 +7,7 @@
 [![CI](https://github.com/iannil/xxf/actions/workflows/ci.yml/badge.svg)](https://github.com/iannil/xxf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/iannil/xxf?style=flat-square)](https://github.com/iannil/xxf/stargazers)
-[![Version: v1.10.0](https://img.shields.io/badge/version-v1.10.0-3178c6?style=flat-square)](./package.json)
+[![Version: v1.11.0](https://img.shields.io/badge/version-v1.11.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![Client Gzip: 21.7 KiB](https://img.shields.io/badge/client%20gzip-21.7%20KiB-0284c7?style=flat-square)](#实测基准与验证门禁)
 [![Server Gzip: 13.2 KiB](https://img.shields.io/badge/server%20gzip-13.2%20KiB-0284c7?style=flat-square)](#实测基准与验证门禁)
@@ -215,6 +215,7 @@ npm run prepublishOnly
 
 ## 版本记录
 
+- **v1.11.0** — 真机触控 FPR 实证:真人手指 × 物理设备（Redmi K60 Pro / Android 15 / Mi Browser）四类手势 42 次实测,预注册 FP 规则下 A/B/C 32/32 零行为码、D 族 10/10 命中 `bh.zero_key_hold`（软键盘系统性检测缺陷,10 项命中已三角化,修复 arc 提案见 [THREAT-MODEL.md](./THREAT-MODEL.md)）,v1.5.0 的 harness 局限闭环;新增 dev-only 真机测量 harness（不进 CI）。
 - **v1.10.0** — 混淆档位决策：全量实测（门禁矩阵 + RE 探针）后维持 RC4 快档，数据见 THREAT-MODEL ADR；体积徽章重测回填。
 - **v1.9.0** — 密钥管理加固:默认密钥显式警告(P0)+ 会话派生密钥(issueSessionKey + deriveSession,主密钥离开 bundle,服务端零密钥存储,按 kid 限流/观测/轮换)。
 - **v1.8.0** — 灌料按压形状检测（bh.ring_stuffing）：最后一个钉住洞（ring-stuffing-cdp，trusted 通道灌料）闭合；灌料节奏本身成为检测信号。

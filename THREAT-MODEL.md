@@ -37,7 +37,7 @@
 | 信号 | mouse | touch/pen | 原因与实证 |
 |---|---|---|---|
 | `sl.*` 轨迹运动学(synthetic trail / robotic-linear / instant-teleport) | ✅ | ✅ 同样生效 | 纯轨迹计算。`touch-drag-slider` 场景实证(v1.5.0 重锁):`sl.synthetic_trail` 客户端与服务端一致,服务端复算 anomalies `[synthetic-y-noise]`;`sl.uniform_dt` 已 mouse-only(见下行) |
-| `sl.uniform_dt`(dt 均匀性) | ✅ mouse-only 信号 | ❌ v1.5.0 起门控 | 原理:mouse dt 手驱动(不规则)vs 脚本均匀 dt 可区分;touch dt 由合成器节拍驱动(~16.7ms 近均匀),真人与机器人在 dt 维度不可区分——真机形态 trail 实测触发(FP 修复)。touch 逃逸由几何层判决(synthetic trail / robotic-linear / instant-teleport) |
+| `sl.uniform_dt`(dt 均匀性) | ✅ mouse-only 信号 | ❌ v1.5.0 起门控 | 原理:mouse dt 手驱动(不规则)vs 脚本均匀 dt 可区分;touch dt 由合成器节拍驱动(~16.7ms 近均匀),真人与机器人在 dt 维度不可区分——真机形态 trail 实测触发(FP 修复);真机手指实测见文末真机触控 FPR 实证节(2026-12-19)。touch 逃逸由几何层判决(synthetic trail / robotic-linear / instant-teleport) |
 | `bh.cursor_teleport` / 零位移系(依赖 movementX) | ✅ | ❌ `!isTouchLike` 守卫跳过 | touch 无 movementX。非 trusted 合成指针(pointerType=mouse)瞬移(≤30ms 内 >320px)仍计入——`synthetic-tap` 场景实证 |
 | `approachedBeforeDrag` | 环证据重导(`tracker.hasRecentApproach`) | claim=true(UX 语义) | 触屏无悬停相位:手指落屏即按下,按下前环为空;证据化会 FP 全部移动端真人 |
 | `approachRing` 字段 | 快照(相对按下点,≤16 项) | `null`(声明回退) | 有意设计:写空数组会被服务端谓词判 false → 全量移动端真人误罚(见 spec `docs/superpowers/specs/2026-12-19-xxf-touch-audit-threat-model-design.md` §2.3) |
@@ -75,3 +75,36 @@ RE 探针(固定 ≤15 次 rea 调用/档,目标:ring-stuffing 谓词 + 400ms/10
 - hardened:**FULL HIT**(rea 2/15)——谓词两个活克隆均纯静态还原,但攻击者成本实质更高:需识别十六进制字面量(`0x190`=400)、暴力破解校验和驱动的 4,174 项字符串表旋转、重实现 per-call-keyed RC4 + 自定义 base64 解码器、解开 2–3 层表达式级算子派发(`a<=b` / `a<b` / `a>=b` 字符串键映射),并剔除死代码注入克隆与 opaque-predicate 诱饵,同样的可读性要在此之后才回归(攻击者草稿码 ~30 行 → ~150 行)。注意:hardened 构建不含 switch 状态机(`switch(` 出现 0 次)——本档「平坦化」为表达式级算子派发 + 死代码克隆注入 + 不透明谓词,非语句级状态机。结论:三档对静态攻击者均 FULL-HIT,混淆改变的是攻击者成本(快档分钟级 → hardened 需先解表再读逻辑),不是秘密性。
 
 诚实边界:混淆是 T3 入门级阻力;平坦化提高的是攻击者定制规避的边际成本,不改变任何信任边界。探针 `recover_javascript_sources`(Wakaru)在三档均记录为 capability_unavailable——系宿主缺其后端二进制的环境限制,非档位性质;Wakaru 对各档的恢复效果未测、未知,不得据此宣称任一档「抗 Wakaru 恢复」。selfDefending/反调试保持关闭(既有取舍)。
+
+## 真机触控 FPR 实证(2026-12-19)
+
+**协议**:四类真人手指手势——点按 ×10(含快速连点)/ 滑块拖动 ×12(慢中快混排)/ 快速滑动 ×10(flick)/ 软键盘输入 ×10;每 rep 全新 SDK 实例(clean-room 页面加载);**预注册 FP 规则** = 任何 rep 出现 bh.*/sl.* 行为码或 verdict > HUMAN。
+
+**设备**:Redmi K60 Pro(mondrian, 23013RK75C),Android 15 / HyperOS 3.0.8(user build),Mi Browser 20.34.1021215(Chromium 135),viewport 412×915 dpr 2.625;生产混淆 bundle(`dist/obfuscated/xxf.min.js`,快档);每族 rep 1 chainOk=true(decodeToken valid)。
+
+**结果**:总 FP **10 / 42**
+
+| 族 | 实跑 | FP | 命中码 |
+| --- | --- | --- | --- |
+| A 点按 | 10 | 0 | — |
+| B 滑块拖动 | 12 | 0 | — |
+| C 快速滑动 | 10 | 0 | — |
+| D 软键盘输入 | 10 | **10** | `bh.zero_key_hold` ×10(2 条叠加 `auto.coarse_clock` → SUSPICIOUS) |
+| **合计** | **42** | **10** | 全在 D 族 |
+
+40/42 verdict=HUMAN;2 SUSPICIOUS(D#1、D#6:`bh.zero_key_hold` 20 + `auto.coarse_clock` 5 = 25)。A/B/C 32 条零 bh.*/sl.* 行为码(B 族 12 条滑块无 sl.* 异常:v1.5.0 uniform-dt mouse-only 门控在真机触控上成立)。
+
+**环境码附录(非 FP)**:`auto.coarse_clock` ×6(A#7、B#3、B#6、B#10、D#1、D#6)——真机 Android `performance.now()` 1ms 精度裁剪 → `samples.every(Number.isInteger)` 间歇成立(automation.ts:98-106);按预注册规则不计 FP,但 +5 分与行为码叠加时把 HUMAN 推成 SUSPICIOUS。
+
+**三角化**:层1 SDK 判定(逐 rep verdict/codes)+ 层2 独立原始事件流(capture 相位录 pointer/touch;按键事件不在 capture 层,如实记边界;events 显示输入框 tap + 完成按钮 tap,无异常,inputLen=15,pasteOrAutofillCount=0,syntheticInputCount=0)+ 层3 unit 回放(`evaluateRisk` 喂每 rep behavior 摘要:10/10 复现同码同 reasons,`replay-d-unit-output.md`;B 族 sanity:`analyzeSliderTrajectory` 对 584/573 点 trail 正常返回,replay 的 no-approach 为上下文伪影——活体引擎对 touch 传 approachedBeforeDrag=true)。D 族 FP 定性:10/10 `bh.zero_key_hold`(reasons「Synthetic near-zero key hold time (Xms)」,keyHoldAvgMs 3.06–5.25ms,keyHoldSamples 7–18);predicate 精确对应 `risk.ts:256` `khs >= 5 && kh >= 0 && kh < 8`(权重 20);根因 `tracker.ts:150-169` 用 `Date.now()`(1ms 粒度)量 key hold,Android 软键盘(IME)对每次点键派发背靠背的 keydown/keyup → 真人软键盘输入 hold 天然 3–5ms 恒 <8ms;「近零 hold = 合成派发」前提只对硬件键盘成立。**分派(预注册)**:系统性检测缺陷 → 独立修复 arc 提案(下节);本 arc 不动 `src/`。
+
+### 修复 arc 提案(本 arc 不改码)
+
+- **问题**:软键盘(IME)keydown/keyup 背靠背 → 真人 hold 3–5ms → `bh.zero_key_hold` 10/10 FP,且计 20 分(叠加任意 5 分环境码即 SUSPICIOUS)。
+- **数据**:`fp-analysis.md` + `fp-cases/D#1..D#10.json` + `reps.jsonl` D 族 10 条 + `replay-d-unit-output.md`。
+- **候选修复形状**(留修复 arc 预注册裁定,此处只列线索):
+  - (a) hold 阈值按输入来源/键盘类型门控(软键盘 isTrusted + IME 场景豁免,类 v1.5.0 uniform_dt mouse-only 模式);
+  - (b) predicate 追加 hold 分布/样本条件(如要求 ≥N 样本均值 <2ms 且与 keyIntervalCv 联合——真软键盘 hold 有 3–5ms 分布且间隔不规则);
+  - (c) 软键盘 keydown 采样改用 `performance.now()` 之外……(待评估)。
+
+**诚实边界**:单设备单浏览器;每族 10–12 次是找雷任务,不是置信区间;Mi Browser ≠ Chrome 全集(Chromium 输入管线共享,结论迁移以此为界)。测量过程:harness 在真机会话中经 4 轮修复(loopback XHR 被阻 → LAN;XHR POST 被阻 → 原生 form POST + 303;无参根 URL 重定向;D 族 input readonly 导致 10 条 inputLen=0 无效 rep 删除后重跑,得 10 条 inputLen=15);期间两次修复验证流量污染(污染行与会话头删除,会话重启)。FP 分派为有界系统性缺陷,修复见上文修复 arc 提案。
