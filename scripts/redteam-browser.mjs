@@ -430,6 +430,7 @@ SCENARIOS.push(
     spec: {
       expectedVerdict: { atLeast: 'BOT_OR_AI' },
       // calibrated 2026-12-19
+      // ring-stuffing round: bh.ring_stuffing observed as a timing-racy extra (1/2 rounds — ms-cadence teleport presses are semantically stuffing-shaped, CDP jitter makes it nondeterministic); unpinned, gate unaffected.
       requiredCodes: ['auto.webdriver', 'bh.center_clicks'],
       softCodes: ['bh.short_click_hold']
     },
@@ -596,6 +597,7 @@ SCENARIOS.push(
       // tail deterministically trips the slider session's robotic checks too: both
       // re-calibration rounds observed bh.low_pointer_entropy + sl.uniform_dt +
       // sl.synthetic_trail (stable extras; botScore saturated at 100 either way).
+      // ring-stuffing round: bh.ring_stuffing observed as a deterministic extra (2/2 rounds) — the glide + 60ms-hover press is genuinely stuffing-shaped; left unpinned (timing-brittleness precedent, v1.7.0 final review).
       requiredCodes: ['bh.low_pointer_entropy'],
       softCodes: []
     },
@@ -935,18 +937,15 @@ SCENARIOS.push(
     id: 'ring-stuffing-cdp',
     spec: {
       expectedVerdict: { atLeast: 'SUSPICIOUS' },
-      // calibrated 2026-12-19 (event-flood round): zero bh.*/sl. both runs (env codes only;
-      // auto.coarse_clock flip R2) — PINNED HOLE — fix pending decision (event-flood spec §3).
-      // Net −15 (trusted channel: baseline slider-evasion sl.no_approach 15 → stuffed 0): three
-      // trusted moves near the thumb inside 600ms satisfy hasRecentApproach for the client
-      // declaration AND the server re-import (approachRing fed pre-throttle/pre-trust,
-      // tracker.ts:59). Fix-round negative control: the trust gate landed and this row
-      // stayed green as predicted — trusted moves pass the gate, so the trusted-channel
-      // hole persists, un-sensed by the landed fixes (needs stuffing-rate/velocity
-      // direction; spec flip stays manual).
-      requiredCodes: [],
-      softCodes: [],
-      forbiddenCodePrefixes: ['bh.', 'sl.']
+      // flipped 2026-12-19 (ring-stuffing round): bh.ring_stuffing (press-shape detection,
+      // spec §2) re-fires on the trusted channel — three uniform-cadence moves driven
+      // straight into the press with no settle gap. Closed state: the v1.6.0 −15 wash is
+      // answered by the +15 stuffing code (hole axis net zero); the fabricated approach
+      // evidence is now itself the detection signal. v1.6.0 pin history: this row held
+      // zero behavioral codes through the trust gate (negative control) until this
+      // detector landed.
+      requiredCodes: ['bh.ring_stuffing'],
+      softCodes: []
     },
     run: runRingStuffingCdp
   },
