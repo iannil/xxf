@@ -23,8 +23,23 @@ jobs:
       - run: npm run build:all -- --clean
       - run: npm run verify:obfuscated
       - run: npm test
-      - run: npm run bench:detection
       - run: npm pack --dry-run
+
+  bench:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:all -- --clean
+      - name: Install Playwright (ad-hoc, never a dependency)
+        run: npm install --no-save --no-package-lock playwright && npx playwright install --with-deps chromium
+      - name: Run detection benchmark (CDP trusted replay)
+        run: npm run bench:detection
 
   browser-e2e:
     needs: verify
