@@ -11,11 +11,11 @@
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![Client Gzip: 21.4 kB](https://img.shields.io/badge/client%20gzip-21.4%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
 [![Server Gzip: 12.4 kB](https://img.shields.io/badge/server%20gzip-12.4%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
-[![Tests: 120 Passing](https://img.shields.io/badge/tests-120%20passing-22c55e?style=flat-square)](#实测基准与验证门禁)
+[![Tests: 132 Passing](https://img.shields.io/badge/tests-132%20passing-22c55e?style=flat-square)](#实测基准与验证门禁)
 
 ![小旋风 XXF v1.1 风控实验室识别加噪滑块脚本并完成联合验签](./assets/demo-preview-zh.png)
 
-传统反爬脚本只查 `navigator.webdriver`，面对跑在真实 Chromium WebView 中的隐身 AI 浏览器代理几乎失效。**小旋风（XXF）** 将 11 项故障隔离的设备探针、跨探针一致性校验与键鼠/滑块运动学融合为带认证签名的 `XXF1!` / `BH1!` / `UID1.` 请求头，并配套同构服务端联合验签——**全链路零第三方运行时依赖**，适合希望自主掌控登录、下单与接口风控的研发团队。
+传统反爬脚本只查 `navigator.webdriver`，面对跑在真实 Chromium WebView 中的隐身 AI 浏览器代理几乎失效。**小旋风（XXF）** 将 11 项故障隔离的设备探针、跨探针一致性校验与键鼠/滑块运动学融合为带认证签名的 `XXF1!` / `BH1!` / `UID1.` 请求头，并配套同构服务端联合验签——**全链路零第三方运行时依赖**，适合希望自主掌控登录、下单与接口风控的研发团队。检测引擎在 CI 中持续接受真实 Playwright/CDP 自动化的红队验证——覆盖裸自动化、stealth 补丁与人类化贝塞尔轨迹 agent——让 `100% TPR` 对真实攻击工具成立，而不仅对合成重放。
 
 ---
 
@@ -141,8 +141,9 @@ flowchart LR
 |---|---|---|
 | **全量冷构建耗时**（`sdk` + `client/server` + `demo` + `obfuscated`） | `~38 ms` | `npm run build:all -- --clean` |
 | **产物体积（gzip）** | `./client` `21.4 kB` · `./server` `12.4 kB` · 全量 IIFE `25.6 kB` · 混淆包 `26.3 kB` | `npm run build:all` |
-| **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `14` 文件 / `120` 用例全通过（Node 20 / 22 / 24） | `npm test` |
+| **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `15` 文件 / `132` 用例全通过（Node 20 / 22 / 24） | `npm test` |
 | **红蓝对抗 TPR / FPR 矩阵（含真实 DOM 事件流回放）** | `0.0% FPR`（`0/10` 真人）· `100.0% TPR`（`14/14` 攻击） | `npm run bench:detection` |
+| **真实红队矩阵（实时 Playwright/CDP）** | 6 个攻击场景全部命中 · humanized-bezier 对照组 `0` 行为码 | `npm run redteam:browsers` |
 | **跨内核真机 E2E**（CI 桌面 + 移动端触控） | Chromium / Firefox / WebKit 均 `24` 项校验（触控误罚 `0`） | `npm run e2e:browsers` |
 
 ---

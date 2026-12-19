@@ -11,11 +11,11 @@ English | [简体中文](./README.zh-CN.md)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![Client Gzip: 21.4 kB](https://img.shields.io/badge/client%20gzip-21.4%20kB-0284c7?style=flat-square)](#verified-benchmarks)
 [![Server Gzip: 12.4 kB](https://img.shields.io/badge/server%20gzip-12.4%20kB-0284c7?style=flat-square)](#verified-benchmarks)
-[![Tests: 120 Passing](https://img.shields.io/badge/tests-120%20passing-22c55e?style=flat-square)](#verified-benchmarks)
+[![Tests: 132 Passing](https://img.shields.io/badge/tests-132%20passing-22c55e?style=flat-square)](#verified-benchmarks)
 
 ![XXF v1.1 Risk Lab catching a white-noise slider bot and verifying signed risk headers](./assets/demo-preview.png)
 
-Classic anti-bot scripts check `navigator.webdriver` and miss stealth AI browser agents running in real Chromium WebViews. **XXF (小旋风)** pairs 11 fault-isolated device probes with cross-collector consistency checks and cursor/slider kinematics, then signs `XXF1!` / `BH1!` / `UID1.` headers verified server-side with **zero third-party runtime dependencies**. Built for teams protecting login, checkout, and API endpoints without SaaS vendor lock-in.
+Classic anti-bot scripts check `navigator.webdriver` and miss stealth AI browser agents running in real Chromium WebViews. **XXF (小旋风)** pairs 11 fault-isolated device probes with cross-collector consistency checks and cursor/slider kinematics, then signs `XXF1!` / `BH1!` / `UID1.` headers verified server-side with **zero third-party runtime dependencies**. Built for teams protecting login, checkout, and API endpoints without SaaS vendor lock-in. The detection engine is continuously red-teamed in CI with real Playwright/CDP automation — raw, stealth-patched, and humanized-bezier agents — so `100% TPR` is measured against live attack tooling, not only synthetic replays.
 
 ---
 
@@ -135,14 +135,15 @@ flowchart LR
 
 ## Verified Benchmarks
 
-Self-reported measurements on **2026-12-18** (Node 24 / Apple Silicon & GitHub Actions `ubuntu-latest` CI):
+Self-reported measurements on **2026-12-19** (Node 24 / Apple Silicon & GitHub Actions `ubuntu-latest` CI):
 
 | Metric | Result | Reproducible Command |
 |---|---|---|
 | **Clean full build** (`sdk` + `client/server` + `demo` + `obfuscated`) | `~38 ms` | `npm run build:all -- --clean` |
 | **Bundle size (gzip)** | `./client` `21.4 kB` · `./server` `12.4 kB` · IIFE `25.6 kB` · obfuscated `26.3 kB` | `npm run build:all` |
-| **Unit, PBT, 500-drag fuzz & invariants** | `14` files / `120` passing (Node 20, 22, 24) | `npm test` |
+| **Unit, PBT, 500-drag fuzz & invariants** | `15` files / `132` passing (Node 20, 22, 24) | `npm test` |
 | **Adversarial TPR / FPR matrix (incl. real DOM event replays)** | `0.0% FPR` (`0/10` benign) · `100.0% TPR` (`14/14` attacks) | `npm run bench:detection` |
+| **Real red-team matrix (live Playwright/CDP)** | 6 attack scenarios flagged · humanized-bezier control: `0` behavioral codes | `npm run redteam:browsers` |
 | **Cross-browser E2E** (CI desktop + mobile touch) | `24` checks across Chromium, Firefox & WebKit (`0` hover false positives) | `npm run e2e:browsers` |
 
 ---

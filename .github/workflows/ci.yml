@@ -41,3 +41,25 @@ jobs:
         run: npm install --no-save --no-package-lock playwright && npx playwright install --with-deps chromium firefox webkit
       - name: Run cross-browser production E2E (desktop + mobile touch)
         run: npm run e2e:browsers
+
+  redteam:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:all -- --clean
+      - name: Install Playwright (ad-hoc, never a dependency)
+        run: npm install --no-save --no-package-lock playwright && npx playwright install --with-deps chromium
+      - name: Run real red-team scenarios (obfuscated bundle)
+        run: npm run redteam:browsers
+      - name: Upload red-team report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: redteam-report
+          path: dist/redteam-report.json
