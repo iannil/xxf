@@ -26,6 +26,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
   let wheelEvents = 0, programmaticScrollCount = 0, coalescedMoveCount = 0;
   let lastPointerTs = 0, lastScrollTs = 0, lastKeyTs = 0, lastNotifyTs = 0, lastTouchTs = 0, lastMouseDownTs = 0;
   let lastWheelTs = 0, lastPointerDownTs = 0;
+  let lastTrustedPointerWasTouch = false;
   let lastRaw: { x: number; y: number; t: number } | null = null;
   let pendingMouseDown: { t: number; x: number; y: number } | null = null;
   const pointerRing: Array<{ x: number; y: number }> = [], approachRing: Array<{ x: number; y: number; t: number }> = [];
@@ -39,10 +40,23 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
   };
   const trust = (ev: Event) => { totalEvents += 1; if (ev.isTrusted) trustedEvents += 1; };
 
+  // Soft keyboards (Android IME) dispatch keydown/keyup back-to-back, so genuine
+  // holds are 3-5ms — the same shape as synthetic hardware-key dispatch. Hold timing
+  // is hardware-keyboard-only evidence, like mouse-only slider dt. Gate sampling by
+  // input modality: a trusted touch tap (last pointer modality) or a coarse-primary
+  // touch device. Untrusted pointer events never flip the modality.
+  const isSoftKeyboardInput = (): boolean => {
+    if (lastTrustedPointerWasTouch) return true;
+    if (typeof navigator === 'undefined' || (navigator.maxTouchPoints ?? 0) <= 0) return false;
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    try { return window.matchMedia('(pointer: coarse)').matches; } catch { return false; }
+  };
+
   const onPointerMove = (ev: Event) => {
     const now = Date.now(), pe = ev as PointerEvent & { movementX?: number; movementY?: number; getCoalescedEvents?: () => unknown[] };
     const x = pe.clientX ?? 0, y = pe.clientY ?? 0;
     const isTouchLike = pe.pointerType === 'touch' || pe.pointerType === 'pen';
+    if (ev.isTrusted) lastTrustedPointerWasTouch = isTouchLike;
     if (isTouchLike && ev.isTrusted) lastTouchTs = now;
     if (!isTouchLike && typeof pe.getCoalescedEvents === 'function') {
       try { if (pe.getCoalescedEvents().length > 1) coalescedMoveCount += 1; } catch { /* ignore */ }
@@ -90,6 +104,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
       }
     }
     if (ev.isTrusted) {
+      lastTrustedPointerWasTouch = isTouchLike;
       if (isTouchLike) lastTouchTs = now;
       else if (pt === 'mouse' && now - lastTouchTs > 50) lastMouseDownTs = now;
     }
@@ -112,7 +127,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     }
   };
 
-  const onTouchEvent = (ev: Event) => { if (ev.isTrusted) lastTouchTs = Date.now(); };
+  const onTouchEvent = (ev: Event) => { if (ev.isTrusted) { lastTouchTs = Date.now(); lastTrustedPointerWasTouch = true; } };
 
   const onClick = (ev: Event) => {
     const now = Date.now();
@@ -151,7 +166,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     const now = Date.now(), ke = ev as KeyboardEvent, dt = now - lastKeyTs;
     if (lastKeyTs > 0 && dt > 0 && dt < 5000) pushCap(keyIntervals, 60, dt);
     const code = ke.code || ke.key || 'k';
-    if (!ke.repeat && !keyDownAt.has(code)) {
+    if (!ke.repeat && !keyDownAt.has(code) && !isSoftKeyboardInput()) {
       if (keyDownAt.size >= 32) keyDownAt.clear();
       keyDownAt.set(code, now);
     }
@@ -256,6 +271,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     wheelEvents = programmaticScrollCount = coalescedMoveCount = 0;
     lastPointerTs = lastScrollTs = lastKeyTs = lastNotifyTs = lastTouchTs = lastMouseDownTs = 0;
     lastWheelTs = lastPointerDownTs = 0;
+    lastTrustedPointerWasTouch = false;
     lastRaw = null; pendingMouseDown = null; keyDownAt.clear();
     pointerRing.length = approachRing.length = keyIntervals.length = keyHolds.length = clickHolds.length = hoverDwells.length = 0;
   };

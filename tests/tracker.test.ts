@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBehaviorTracker } from '../src/sdk/behavior/tracker';
 import { createSliderSession } from '../src/sdk/behavior/slider';
+import { evaluateRisk } from '../src/sdk/core/risk';
 
 describe('behavior/tracker', () => {
   afterEach(() => {
@@ -608,6 +609,158 @@ describe('behavior/tracker', () => {
         expect(tracker.getSummary().ringStuffingCount).toBe(0);
         tracker.stop();
       } finally { ctx.addSpy.mockRestore(); ctx.rmSpy.mockRestore(); }
+    });
+  });
+
+  describe('soft-keyboard key-hold semantics (real-device D-family FPR)', () => {
+    const setupListeners = () => {
+      const listeners = new Map<string, (ev: Event) => void>();
+      const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, fn) => {
+        listeners.set(String(type), fn as (ev: Event) => void);
+      });
+      const rmSpy = vi.spyOn(window, 'removeEventListener').mockImplementation(() => {});
+      return { listeners, addSpy, rmSpy };
+    };
+
+    it('exempts key holds after a trusted touch tap from zero-key-hold sampling while keeping keyPresses', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const ctx = setupListeners();
+      try {
+        const tracker = createBehaviorTracker();
+        tracker.start();
+        const emit = (type: string, extra: Record<string, unknown> = {}, trusted = true) =>
+          ctx.listeners.get(type)?.({ type, isTrusted: trusted, ...extra } as unknown as Event);
+
+        // D-family sequence: tap the input field with a finger, then type on the soft keyboard.
+        emit('pointerdown', { pointerType: 'touch', clientX: 310, clientY: 200 });
+        vi.advanceTimersByTime(20);
+        // Soft keyboards dispatch keydown/keyup back-to-back natively (3-5ms holds) with
+        // human-irregular inter-key spacing.
+        const gaps = [240, 170, 420, 230, 310, 150, 380, 260, 190];
+        for (let i = 0; i < 9; i++) {
+          if (i > 0) vi.advanceTimersByTime(gaps[i]);
+          emit('keydown', { key: 'a', code: `KeyA${i}`, repeat: false });
+          vi.advanceTimersByTime(3 + (i % 3));
+          emit('keyup', { key: 'a', code: `KeyA${i}` });
+        }
+
+        const s = tracker.getSummary();
+        expect(s.keyPresses).toBe(9);
+        expect(s.keyHoldSamples).toBe(0);
+        expect(s.keyHoldAvgMs).toBe(0);
+        expect(evaluateRisk({ behavior: s }).codes).not.toContain('bh.zero_key_hold');
+        tracker.stop();
+      } finally {
+        ctx.addSpy.mockRestore();
+        ctx.rmSpy.mockRestore();
+      }
+    });
+
+    it('re-arms key-hold sampling after a trusted mouse pointerdown on hybrid devices', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const ctx = setupListeners();
+      try {
+        const tracker = createBehaviorTracker();
+        tracker.start();
+        const emit = (type: string, extra: Record<string, unknown> = {}) =>
+          ctx.listeners.get(type)?.({ type, isTrusted: true, ...extra } as unknown as Event);
+
+        emit('pointerdown', { pointerType: 'touch', clientX: 310, clientY: 200 });
+        vi.advanceTimersByTime(200);
+        // Hybrid laptop: real mouse press means the keyboard is hardware again.
+        emit('pointerdown', { pointerType: 'mouse', clientX: 420, clientY: 260 });
+        vi.advanceTimersByTime(100);
+
+        for (let i = 0; i < 9; i++) {
+          if (i > 0) vi.advanceTimersByTime(80);
+          emit('keydown', { key: 'a', code: `KeyA${i}`, repeat: false });
+          vi.advanceTimersByTime(2);
+          emit('keyup', { key: 'a', code: `KeyA${i}` });
+        }
+
+        const s = tracker.getSummary();
+        expect(s.keyHoldSamples).toBe(9);
+        expect(s.keyHoldAvgMs).toBeLessThan(8);
+        expect(evaluateRisk({ behavior: s }).codes).toContain('bh.zero_key_hold');
+        tracker.stop();
+      } finally {
+        ctx.addSpy.mockRestore();
+        ctx.rmSpy.mockRestore();
+      }
+    });
+
+    it('exempts key holds on coarse-primary touch devices before any pointer event', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const ctx = setupListeners();
+      const maxTouchDesc = Object.getOwnPropertyDescriptor(navigator, 'maxTouchPoints');
+      const matchMediaDesc = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+      Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 5 });
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: (query: string) => ({
+          matches: query === '(pointer: coarse)', media: query, onchange: null,
+          addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
+          dispatchEvent() { return false; }
+        })
+      });
+      try {
+        const tracker = createBehaviorTracker();
+        tracker.start();
+        const emit = (type: string, extra: Record<string, unknown> = {}) =>
+          ctx.listeners.get(type)?.({ type, isTrusted: true, ...extra } as unknown as Event);
+
+        // Mobile autofocus / soft keyboard opened without a fresh pointer tap.
+        for (let i = 0; i < 9; i++) {
+          if (i > 0) vi.advanceTimersByTime(90 + (i % 4) * 35);
+          emit('keydown', { key: 'a', code: `KeyA${i}`, repeat: false });
+          vi.advanceTimersByTime(4);
+          emit('keyup', { key: 'a', code: `KeyA${i}` });
+        }
+
+        const s = tracker.getSummary();
+        expect(s.keyPresses).toBe(9);
+        expect(s.keyHoldSamples).toBe(0);
+        expect(evaluateRisk({ behavior: s }).codes).not.toContain('bh.zero_key_hold');
+        tracker.stop();
+      } finally {
+        if (maxTouchDesc) Object.defineProperty(navigator, 'maxTouchPoints', maxTouchDesc);
+        else Reflect.deleteProperty(navigator, 'maxTouchPoints');
+        if (matchMediaDesc) Object.defineProperty(window, 'matchMedia', matchMediaDesc);
+        else Reflect.deleteProperty(window, 'matchMedia');
+        ctx.addSpy.mockRestore();
+        ctx.rmSpy.mockRestore();
+      }
+    });
+
+    it('does not exempt on an untrusted touch-like pointerdown', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const ctx = setupListeners();
+      try {
+        const tracker = createBehaviorTracker();
+        tracker.start();
+        const emit = (type: string, extra: Record<string, unknown> = {}, trusted = true) =>
+          ctx.listeners.get(type)?.({ type, isTrusted: trusted, ...extra } as unknown as Event);
+
+        emit('pointerdown', { pointerType: 'touch', clientX: 310, clientY: 200 }, false);
+        for (let i = 0; i < 9; i++) {
+          if (i > 0) vi.advanceTimersByTime(80);
+          emit('keydown', { key: 'a', code: `KeyA${i}`, repeat: false });
+          vi.advanceTimersByTime(2);
+          emit('keyup', { key: 'a', code: `KeyA${i}` });
+        }
+
+        const s = tracker.getSummary();
+        expect(s.keyHoldSamples).toBe(9);
+        expect(evaluateRisk({ behavior: s }).codes).toContain('bh.zero_key_hold');
+        tracker.stop();
+      } finally {
+        ctx.addSpy.mockRestore();
+        ctx.rmSpy.mockRestore();
+      }
     });
   });
 });

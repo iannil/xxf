@@ -107,4 +107,11 @@ RE 探针(固定 ≤15 次 rea 调用/档,目标:ring-stuffing 谓词 + 400ms/10
   - (b) predicate 追加 hold 分布/样本条件(如要求 ≥N 样本均值 <2ms 且与 keyIntervalCv 联合——真软键盘 hold 有 3–5ms 分布且间隔不规则);
   - (c) 软键盘 keydown 采样改用 `performance.now()` 之外……(待评估)。
 
-**诚实边界**:单设备单浏览器;每族 10–12 次是找雷任务,不是置信区间;Mi Browser ≠ Chrome 全集(Chromium 输入管线共享,结论迁移以此为界)。测量过程:harness 在真机会话中经 5 轮修复(loopback XHR 被阻 → LAN;XHR POST 被阻 → 原生 form POST + 303;无参根 URL 重定向;D 族 input readonly 导致 10 条 inputLen=0 无效 rep 删除后重跑得 10 条 inputLen=15;首轮 B 族未接线 `sdk.createSliderSession` 导致活体 `lastSlider` 未运行 → 第 5 轮 `abb6da8` 补齐滑块会话接线、listen 前置与会话头 `ua`/`screen`,在同设备同浏览器补测 B 族 12 次替代首轮 B 族,首轮数据保留于 `reps-session1.jsonl`);期间两次修复验证流量污染(污染行与会话头删除,会话重启)。B 族 `completed=false` 系协议「最左→最右→最左」往返动作净位移回零(`distanceX ≈ -11..-37px`)的预期结果,不影响 `evaluateRisk` 轨迹判定(`anomalies` 与 `humanScore < 45`)。FP 分派为有界系统性缺陷,修复见上文修复 arc 提案。
+### 修复 arc 落地（2026-12-19；真机 D 族复测待执行）
+
+- **裁定**: 采用候选 (a) 输入来源/键盘模态门控；不采用 (b)/(c)。(b) 的阈值/分布联合对 Android 时钟粒度与设备差异脆弱，且给 3–5ms 合成 hold 留逃逸面；(c) 不改变 IME 原生背靠背 3–5ms 的事实。
+- **实现**: `src/sdk/behavior/tracker.ts` — `isSoftKeyboardInput()` 在 trusted touch/pen 指针模态（`lastTrustedPointerWasTouch`）或 coarse-primary 触屏设备（`navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)')`）下跳过 key-hold 采样（不写入 `keyDownAt`，`keyHoldSamples=0`）；`bh.zero_key_hold` 谓词 `khs >= 5 && 0 <= kh < 8` 与权重 20 不变。`keyPresses`、`keyIntervalCv` 与 `trust` 事件守恒仍照常采集；trusted mouse pointer 事件重新武装采样（混合设备），untrusted touch-like pointerdown 不豁免。
+- **回归/门禁**: `tests/tracker.test.ts` 新增 4 项（touch 后软键盘跳过、混合设备鼠标重新武装、coarse-primary 无指针初始豁免、untrusted 不豁免）；`npm test` 182/182、`typecheck`、`build:all -- --clean`、`bench:detection` FPR 0/11 · TPR 15/15（Attack 5 仍保留 `bh.zero_key_hold`）、`redteam:browsers` 14/14、`verify:obfuscated` 通过。
+- **诚实边界**: 本轮只有单元/复算门禁，尚无真机 D 族复测数据；coarse-primary 触屏设备上的外接硬件键盘 hold 也会被豁免（移动端该通道让位于 FP 修复，其他信号仍在）；未修改 token 字段格式，`keyHoldSamples=0` 同时使客户端与服务端复算不触发该码。
+
+**诚实边界**:单设备单浏览器;每族 10–12 次是找雷任务,不是置信区间;Mi Browser ≠ Chrome 全集(Chromium 输入管线共享,结论迁移以此为界)。测量过程:harness 在真机会话中经 5 轮修复(loopback XHR 被阻 → LAN;XHR POST 被阻 → 原生 form POST + 303;无参根 URL 重定向;D 族 input readonly 导致 10 条 inputLen=0 无效 rep 删除后重跑得 10 条 inputLen=15;首轮 B 族未接线 `sdk.createSliderSession` 导致活体 `lastSlider` 未运行 → 第 5 轮 `abb6da8` 补齐滑块会话接线、listen 前置与会话头 `ua`/`screen`,在同设备同浏览器补测 B 族 12 次替代首轮 B 族,首轮数据保留于 `reps-session1.jsonl`);期间两次修复验证流量污染(污染行与会话头删除,会话重启)。B 族 `completed=false` 系协议「最左→最右→最左」往返动作净位移回零(`distanceX ≈ -11..-37px`)的预期结果,不影响 `evaluateRisk` 轨迹判定(`anomalies` 与 `humanScore < 45`)。FP 分派为有界系统性缺陷,修复见上文修复 arc 提案与落地节。
