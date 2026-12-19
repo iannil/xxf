@@ -60,7 +60,9 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     // synthetic pointermove must not fabricate approach evidence or rewrite the
     // teleport/click baselines. Kinematic trail, pointerRing (entropy source) and
     // trust(ev) counters deliberately stay untrusted-inclusive — they ARE the evidence
-    // chain for untrusted drags (zero-movement + untrusted_events must keep firing).
+    // chain for untrusted drags (untrusted_events always fires; zero-movement evidence
+    // needs a trusted lastRaw first, so a pure untrusted stream yields none — the
+    // ring-gate trade recorded in THREAT-MODEL).
     if (ev.isTrusted) pushCap(approachRing, 24, (lastRaw = { x, y, t: now }));
     if (now - lastPointerTs < 50) return;
     lastPointerTs = now; pointerMoves += 1; trust(ev); pushCap(pointerRing, 120, { x, y }); emit();

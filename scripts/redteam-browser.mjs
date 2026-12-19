@@ -818,7 +818,7 @@ async function runRingStuffingCdp({ browser, url }) {
   const cdp = await context.newCDPSession(page);
   const t = centers().thumb;
   // Measurement (event-flood spec §2.1): stuff the approach ring with trusted moves near
-  // the thumb inside the 600ms window (tracker.ts:52 feeds the ring pre-throttle and
+  // the thumb inside the 600ms window (tracker.ts:59 feeds the ring pre-throttle and
   // pre-trust), then run the slider-evasion robotic profile. Baseline (slider-evasion)
   // deterministically fires sl.no_approach — the ONLY behavioral code on this profile.
   for (const [dx, dy] of [[14, -8], [-10, 12], [8, 6]]) {
@@ -940,7 +940,7 @@ SCENARIOS.push(
       // Net −15 (trusted channel: baseline slider-evasion sl.no_approach 15 → stuffed 0): three
       // trusted moves near the thumb inside 600ms satisfy hasRecentApproach for the client
       // declaration AND the server re-import (approachRing fed pre-throttle/pre-trust,
-      // tracker.ts:52). Fix-round negative control: the trust gate landed and this row
+      // tracker.ts:59). Fix-round negative control: the trust gate landed and this row
       // stayed green as predicted — trusted moves pass the gate, so the trusted-channel
       // hole persists, un-sensed by the landed fixes (needs stuffing-rate/velocity
       // direction; spec flip stays manual).
@@ -955,7 +955,7 @@ SCENARIOS.push(
     spec: {
       expectedVerdict: { atLeast: 'SUSPICIOUS' },
       // flipped 2026-12-19 (event-flood fix round): the isTrusted evidence-ring gate
-      // (tracker.ts:52) landed — synthetic stuffing no longer enters approachRing/lastRaw,
+      // (tracker.ts:59) landed — synthetic stuffing no longer enters approachRing/lastRaw,
       // and sl.no_approach re-fired exactly as the pinned sensor predicted (v1.6.0 hole:
       // stuffing laundered it to net −15 on the DOM channel). Closed state, honest trade
       // recorded: behavior-level bh.zero_movement (30, spoofable — the attacker fills its
