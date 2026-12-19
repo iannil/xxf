@@ -344,7 +344,11 @@ export async function verifyRiskHeaders(
           trail,
           bh.sl.targetDistance,
           8,
-          { approachedBeforeDrag, ignoreUniformDt: dtCadenceArtifact }
+          {
+            approachedBeforeDrag,
+            ignoreUniformDt: dtCadenceArtifact,
+            ...(Array.isArray(bh.sl.zeroMvFlags) ? { zeroMvFlags: bh.sl.zeroMvFlags } : {})
+          }
         );
         if (Math.abs(serverSliderReport.distanceX - bh.sl.distanceX) > 4) {
           return fail('Slider compactTrail distance mismatch (possible client tampering)');

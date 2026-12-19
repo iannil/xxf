@@ -61,3 +61,26 @@ describe('laundering matrix — approach evidence (sl.no_approach)', () => {
     expect(report.approachRing!.length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('laundering matrix — zero-movement evidence (sl.zero_movement)', () => {
+  it('CAUGHT: position moved but all hardware-movement flags zero fires zero-movement-delta', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: uniformTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 20, dtCv: 0.02, zeroMvFlags: Array.from({ length: 32 }, () => 1)
+    }, '5'.repeat(32));
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.serverSliderReport?.anomalies).toContain('zero-movement-delta');
+    expect(res.verdict?.codes).toContain('sl.zero_movement');
+  });
+
+  it('CAUGHT (pin): consistent non-zero movement flags stay penalty-free', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: jitteryTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 55, dtCv: 0.25, zeroMvFlags: Array.from({ length: 32 }, (_, i) => (i % 2))
+    }, '6'.repeat(32));
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.verdict?.codes).not.toContain('sl.zero_movement');
+  });
+});

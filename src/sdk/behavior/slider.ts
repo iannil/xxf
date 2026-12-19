@@ -4,11 +4,17 @@ import { clamp, round, stddev } from '../core/utils';
 /** Raw-trail dt coefficient-of-variation threshold below which slider cadence counts as uniform. */
 export const UNIFORM_DT_CV_THRESHOLD = 0.08;
 
-export interface SliderAnalysisContext { approachedBeforeDrag?: boolean; ignoreUniformDt?: boolean; }
+export interface SliderAnalysisContext { approachedBeforeDrag?: boolean; ignoreUniformDt?: boolean; zeroMvFlags?: ReadonlyArray<number>; }
+
+/** Shared index picker so per-point side channels (e.g. zeroMvFlags) stay row-aligned with compactTrail. */
+export function pickIndices(n: number, max: number): number[] {
+  if (n <= max) return Array.from({ length: n }, (_, i) => i);
+  return Array.from({ length: max }, (_, i) => Math.round((i * (n - 1)) / (max - 1)));
+}
 
 function downsampleTrail(pts: SliderPoint[], max = 32): Array<[number, number, number]> {
   if (!pts.length) return [];
-  const picked = pts.length <= max ? pts : Array.from({ length: max }, (_, i) => pts[Math.round((i * (pts.length - 1)) / (max - 1))]);
+  const picked = pickIndices(pts.length, max).map((i) => pts[i]);
   let accX = picked[0].x, accY = picked[0].y, accT = picked[0].t;
   return picked.map((p, i) => {
     if (!i) return [0, 0, 0] as [number, number, number];
@@ -126,7 +132,8 @@ export function reconstructSliderFromCompactTrail(
     const dx = Number(step[0]), dy = Number(step[1]), dt = Number(step[2]);
     if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dt)) continue;
     if (i > 0) { x += dx; y += dy; t += Math.max(0, dt); }
-    pts.push({ x, y, t });
+    const flag = context.zeroMvFlags?.[i];
+    pts.push(Number.isFinite(flag) ? { x, y, t, mx: flag === 1 ? 0 : 1, my: flag === 1 ? 0 : 1 } : { x, y, t });
   }
   return analyzeSliderTrajectory(pts, targetDistance, tolerancePx, context);
 }
@@ -135,18 +142,27 @@ export function createSliderSession(
   targetDistance: number, onComplete?: (report: SliderReport) => void, checkApproached?: (x: number, y: number) => boolean
 ): SliderSession {
   const pts: SliderPoint[] = [];
+  const mvFlags: number[] = [];
   let started = false, approached = true, isTouch = false;
   const ts = (t?: number) => (typeof t === 'number' ? t : Date.now());
   return {
     start(x, y, t, pointerType) {
-      pts.length = 0; started = true; isTouch = pointerType === 'touch' || pointerType === 'pen';
+      pts.length = 0; mvFlags.length = 0; mvFlags.push(-1); started = true; isTouch = pointerType === 'touch' || pointerType === 'pen';
       approached = isTouch ? true : checkApproached ? checkApproached(x, y) : true;
       pts.push({ x, y, t: ts(t) });
     },
     move(x, y, t, mx, my) {
       if (started) pts.push({ x, y, t: ts(t), ...(!isTouch && typeof mx === 'number' ? { mx } : {}), ...(!isTouch && typeof my === 'number' ? { my } : {}) });
+      mvFlags.push(!isTouch && typeof mx === 'number' && typeof my === 'number' ? (mx === 0 && my === 0 ? 1 : 0) : -1);
     },
-    end(x, y, t) { pts.push({ x, y, t: ts(t) }); started = false; const r = analyzeSliderTrajectory(pts, targetDistance, 8, { approachedBeforeDrag: approached }); onComplete?.(r); return r; },
+    end(x, y, t) {
+      pts.push({ x, y, t: ts(t) }); mvFlags.push(-1); started = false;
+      const r = analyzeSliderTrajectory(pts, targetDistance, 8, { approachedBeforeDrag: approached });
+      if (!isTouch && mvFlags.some((v) => v >= 0)) {
+        r.zeroMvFlags = pickIndices(pts.length, 32).map((i) => mvFlags[i] ?? -1);
+      }
+      onComplete?.(r); return r;
+    },
     getPoints: () => [...pts]
   };
 }
