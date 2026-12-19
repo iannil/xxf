@@ -239,6 +239,15 @@ export async function cdpDrag(cdp, pts, dtFn) {
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: last.x, y: last.y, button: 'left', buttons: 0, clickCount: 1 });
 }
 
+export async function cdpTouchDrag(cdp, pts, dtFn) {
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: pts[0].x, y: pts[0].y }] });
+  for (let i = 1; i < pts.length; i++) {
+    await sleep(dtFn(i - 1));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: pts[i].x, y: pts[i].y }] });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
 export async function cdpKeyRun(cdp, text, { holdMsFn, gapMsFn }) {
   for (const ch of text) {
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', text: ch });
@@ -496,6 +505,65 @@ async function runSliderEvasion({ browser, url }) {
   };
 }
 
+async function runTouchDragSlider({ browser, url }) {
+  const { context, page } = await openHarness(browser, url);
+  const cdp = await context.newCDPSession(page);
+  const t = centers().thumb;
+  const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
+  // Evasion profile identical to slider-evasion (linear X + alternating Y, uniform dt),
+  // dispatched through the trusted touch pipeline (pointerType='touch' page events).
+  const pts = Array.from({ length: 31 }, (_, i) => ({
+    x: t.x + (usable * i) / 30,
+    y: t.y + (i % 2 === 0 ? -2 : 2)
+  }));
+  await cdpTouchDrag(cdp, pts, () => 16);
+  await waitBehaviorStable(page);
+  const snap = await page.evaluate(() => window.__RT_API__.getSnapshot());
+  const challenge = 'rt-ch-touch-drag';
+  const headers = await page.evaluate(
+    ([scene, ctx]) => window.__RT_API__.headers(scene, ctx),
+    ['checkout', { challenge, bind: 'POST:/api/checkout' }]
+  );
+  const { verifyRiskHeaders, DEFAULT_SECRET_KEY } =
+    await import(pathToFileURL(path.join(DIST, 'sdk', 'xxf.es.js')).href);
+  const seen = new Set();
+  const consumeNonce = async (nc) => (seen.has(nc) ? false : (seen.add(nc), true));
+  const res = await verifyRiskHeaders(headers, [DEFAULT_SECRET_KEY], {
+    expectedScene: 'checkout', expectedChallenge: challenge, expectedBind: 'POST:/api/checkout',
+    requireBehavior: true, maxAgeMs: 60000, consumeNonce
+  });
+  const slCodes = ((res.verdict?.codes ?? [])).map(String).filter((c) => c.startsWith('sl.'));
+  const anomalies = res.serverSliderReport?.anomalies ?? [];
+  const settleTimeout = await page.evaluate(() => window.__RT_SETTLE_TIMEOUT__ === true);
+  await context.close();
+  return {
+    label: snap.verdict.label, botScore: snap.verdict.botScore, codes: snap.verdict.codes,
+    settleTimeout,
+    server: {
+      ok: slCodes.length >= 1 || anomalies.length >= 1,
+      slCodes, anomalies, valid: res.valid, error: res.error ?? null,
+      humanScore: res.serverSliderReport?.humanScore ?? null, label: res.verdict?.label ?? null
+    }
+  };
+}
+
+async function runSyntheticTap({ browser, url }) {
+  const { context, page } = await openHarness(browser, url);
+  await waitBehaviorStable(page);
+  const t = centers().btn;
+  // DOM-level synthetic bot: untrusted pointer events (isTrusted=false), instant, no approach.
+  await page.evaluate(({ x, y }) => {
+    const target = document.elementFromPoint(x, y) ?? document.body;
+    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, pointerType: 'mouse', buttons: 1 }));
+    target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x, clientY: y, pointerType: 'mouse' }));
+  }, { x: t.x, y: t.y });
+  await waitBehaviorStable(page);
+  const snap = await page.evaluate(() => window.__RT_API__.getSnapshot());
+  const settleTimeout = await page.evaluate(() => window.__RT_SETTLE_TIMEOUT__ === true);
+  await context.close();
+  return { label: snap.verdict.label, botScore: snap.verdict.botScore, codes: snap.verdict.codes, settleTimeout };
+}
+
 SCENARIOS.push(
   {
     id: 'computer-use',
@@ -539,6 +607,30 @@ SCENARIOS.push({
   },
   run: runSliderEvasion
 });
+
+SCENARIOS.push(
+  {
+    id: 'touch-drag-slider',
+    spec: {
+      expectedVerdict: { atLeast: 'SUSPICIOUS' },
+      // provisional — locked after two calibrate runs per the pre-registered rules (spec §2.1)
+      requiredCodes: [],
+      softCodes: [],
+      serverRequired: true
+    },
+    run: runTouchDragSlider
+  },
+  {
+    id: 'synthetic-tap',
+    spec: {
+      expectedVerdict: { atLeast: 'SUSPICIOUS' },
+      // provisional — locked after two calibrate runs per the pre-registered rules (spec §2.2)
+      requiredCodes: [],
+      softCodes: []
+    },
+    run: runSyntheticTap
+  }
+);
 
 async function runHumanizedBezier({ browser, url }) {
   // Control verdict math (calibrated 2026-12-19): on the plain harness context the bare-load
