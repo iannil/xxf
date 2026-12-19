@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SDK_VERSION } from '../src/sdk/types';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -19,6 +20,11 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () => {
+  it('keeps SDK_VERSION in sync with package.json version (drift guard)', () => {
+    const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')) as { version: string };
+    expect(SDK_VERSION).toBe(pkg.version);
+  });
+
   it('produces complete SDK (ESM, IIFE, valid .d.ts), Demo (HTML/JS/CSS), and RC4-obfuscated bundle', async () => {
     // Run clean build of all targets
     execFileSync(process.execPath, [resolve(ROOT, 'scripts/build.mjs'), 'all', '--clean'], { cwd: ROOT });

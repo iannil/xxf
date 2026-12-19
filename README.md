@@ -11,7 +11,7 @@ English | [简体中文](./README.zh-CN.md)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![Client Gzip: 21.7 KiB](https://img.shields.io/badge/client%20gzip-21.7%20KiB-0284c7?style=flat-square)](#verified-benchmarks)
 [![Server Gzip: 13.2 KiB](https://img.shields.io/badge/server%20gzip-13.2%20KiB-0284c7?style=flat-square)](#verified-benchmarks)
-[![Tests: 178 Passing](https://img.shields.io/badge/tests-178%20passing-22c55e?style=flat-square)](#verified-benchmarks)
+[![Tests: 183 Passing](https://img.shields.io/badge/tests-183%20passing-22c55e?style=flat-square)](#verified-benchmarks)
 
 ![XXF v1.1 Risk Lab catching a white-noise slider bot and verifying signed risk headers](./assets/demo-preview.png)
 
@@ -145,7 +145,7 @@ Self-reported measurements on **2026-12-19** (Node 24 / Apple Silicon & GitHub A
 |---|---|---|
 | **Clean full build** (`sdk` + `client/server` + `demo` + `obfuscated`) | `~38 ms` | `npm run build:all -- --clean` |
 | **Bundle size (gzip)** | `./client` `21.7 KiB` · `./server` `13.2 KiB` · IIFE `~26.7 KiB` · obfuscated `~26.9 KiB` | `npm run build:all` |
-| **Unit, PBT, 500-drag fuzz & invariants** | `17` files / `178` passing (Node 20, 22, 24) | `npm test` |
+| **Unit, PBT, 500-drag fuzz & invariants** | `17` files / `183` passing (Node 20, 22, 24) | `npm test` |
 | **Adversarial TPR / FPR matrix (incl. real DOM event replays)** | `0.0% FPR` (`0/11` benign) · `100.0% TPR` (`15/15` attacks) | `npm run bench:detection` |
 | **Real red-team matrix (live Playwright/CDP)** | `14/14` gate — 11 attack scenarios all closed live · v1.7.0 closed ring-stuffing-dom / entropy-dilution, v1.8.0 closed ring-stuffing-cdp (press-shape detection), see [THREAT-MODEL.md](THREAT-MODEL.md) · 2 humanized controls (mouse + touch): `0` behavioral codes · 1 flood control (FPR sentinel): `0` behavioral codes | `npm run redteam:browsers` |
 | **Cross-browser E2E** (CI desktop + mobile touch) | `24` checks across Chromium, Firefox & WebKit (`0` hover false positives) | `npm run e2e:browsers` |

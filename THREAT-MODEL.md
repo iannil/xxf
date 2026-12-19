@@ -140,7 +140,7 @@ RE 探针(固定 ≤15 次 rea 调用/档,目标:ring-stuffing 谓词 + 400ms/10
 
 ### 审计登记的上线前最小待办
 
-1. 真机 D 族 10 次复测(gap #4,需设备手势)——移动端生产级的最后一块证据;
-2. 统一 `SDK_VERSION` 与 package 版本(gap #1);
-3. 刷新 README tests badge(178 → 182);
-4. npm 发布面 `.map` 排除与否属产品决策(改变发布面须另行评估 downstream 影响),发布前需裁定。
+1. 真机 D 族 10 次复测(gap #4,需设备手势)——移动端生产级的最后一块证据;【未完成,唯一余项】
+2. 统一 `SDK_VERSION` 与 package 版本(gap #1);【已完成 2026-12-20:统一为 `1.11.0`,`tests/build-equivalence.test.ts` 新增版本同步守护测试,漂移即红】
+3. 刷新 README tests badge(178 → 182);【已完成 2026-12-20:实际更新为 183(含新守护测试),en/zh 双语 badge 与基准表】
+4. npm 发布面 `.map` 排除与否属产品决策(改变发布面须另行评估 downstream 影响),发布前需裁定。【已裁定并完成 2026-12-20:package.json `files` 增加 `!dist/sdk/**/*.map`,npm pack 49 → 42 文件、0 个 map;本地 dist 仍产 map 供构建/调试,发布面不再携带 sourcemap——上文「plain 发布面接受事实」的边界就此收窄为「npm tarball 不含 map,plain JS 本体仍可读」】

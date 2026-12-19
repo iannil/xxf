@@ -1,4 +1,5 @@
-export const SDK_VERSION = '1.2.0-xxf';
+// Keep in sync with package.json "version" — enforced by tests/build-equivalence.test.ts (version parity guard).
+export const SDK_VERSION = '1.11.0';
 export const ALL_COLLECTOR_IDS = [
   'navigator', 'screen', 'canvas', 'webgl', 'fonts',
   'plugins', 'mediaCodecs', 'webrtc', 'mediaDevices', 'automation', 'audio'

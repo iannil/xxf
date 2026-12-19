@@ -215,7 +215,7 @@ stateDiagram-v2
 
 ## 7. 缺口与待确认事项
 
-1. **`[gap]` 版本字符串不一致**: `src/sdk/types.ts` 的 `SDK_VERSION = '1.2.0-xxf'`，而 `package.json` 为 `1.11.0`。需确认 `SDK_VERSION` 是遗留常量、独立格式版本，还是应随 package version 更新。
+1. **`[已解决 2026-12-20]` 版本字符串不一致**: `SDK_VERSION` 已统一为 package.json 版本（`1.11.0`），并由 `tests/build-equivalence.test.ts` 的版本同步守护测试钉住——再漂移即测试失败。
 2. **`[gap]` 发 key 端点/服务端集成边界**: 仓库提供 `issueSessionKey` 与 `deriveSession`，但未定义业务后端如何发放/缓存 session key、HTTP 状态码/重试契约、限流策略。需在安装蓝图中作为外部集成约定明确。
 3. **`[gap]` 数据库/持久化**: SDK 本身无服务端数据库；消费方需自行提供 nonce TTL 存储（Redis/DB）与 UID/风控事件存储。当前无 schema 或运维 runbook。
 4. **`[gap]` 真机 D 族 `bh.zero_key_hold` 修复验证**: touch/IME 模态豁免已实现并提交（`BehaviorTracker.isSoftKeyboardInput`），单元/bench/redteam 门禁通过，但尚未在真机重跑 D 族 10 次；设备证据缺失前不把该修复视为已验收完成。

@@ -93,7 +93,7 @@ graph LR
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `version` | string | `SDK_VERSION`（当前源码为 `1.2.0-xxf`，与 package `1.11.0` 不一致 `[gap]`） |
+| `version` | string | `SDK_VERSION`（= package.json `version`，当前 `1.11.0`；漂移由 `tests/build-equivalence.test.ts` 守护测试钉住） |
 | `appKey` | string | 应用标识，默认 `xxf-demo` |
 | `initialized` | boolean | SDK 是否初始化 |
 | `updatedAt` | number | 快照构建时间戳（ms） |
@@ -381,7 +381,7 @@ const res = await verifyRiskHeaders(headers, { k2026: process.env.XXF_KEY_CURREN
 
 ## 风险与后续提示
 
-1. **`SDK_VERSION` 与 package version 漂移** `[gap]` — 需确定是否统一，否则下游 diagnostics/版本兼容判断可能出现分歧。
+1. **`SDK_VERSION` 与 package version 漂移** `[已解决 2026-12-20]` — 已统一为 `1.11.0`，并新增版本同步守护测试（`tests/build-equivalence.test.ts`），漂移即红。
 2. **`bh.zero_key_hold` 真机误报** `[observed from THREAT-MODEL]` — D 族 10/10 FP 已修复：soft-keyboard/IME 输入模态豁免 key-hold 采样；本地门禁通过，真机 D 族复测待执行。
 3. **残余人机边界** `[observed from THREAT-MODEL]` — T2 的 BOUNDED 残余（伪造 dtCv/approachRing 等）、T3 密钥提取者、touch 自适应合成残余均已记录，勿在蓝图中误记为完全解决。
 4. **外部集成缺口** `[gap]` — session key 发放端点与 nonce TTL 存储在仓库外；若后续要新增示例/接入文档，应作为独立里程碑而非改写现有 SDK 边界。
