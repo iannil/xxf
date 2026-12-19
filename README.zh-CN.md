@@ -7,11 +7,11 @@
 [![CI](https://github.com/iannil/xxf/actions/workflows/ci.yml/badge.svg)](https://github.com/iannil/xxf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/iannil/xxf?style=flat-square)](https://github.com/iannil/xxf/stargazers)
-[![Version: v1.4.0](https://img.shields.io/badge/version-v1.4.0-3178c6?style=flat-square)](./package.json)
+[![Version: v1.5.0](https://img.shields.io/badge/version-v1.5.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![Client Gzip: 21.4 kB](https://img.shields.io/badge/client%20gzip-21.4%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
 [![Server Gzip: 12.4 kB](https://img.shields.io/badge/server%20gzip-12.4%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
-[![Tests: 148 Passing](https://img.shields.io/badge/tests-148%20passing-22c55e?style=flat-square)](#实测基准与验证门禁)
+[![Tests: 154 Passing](https://img.shields.io/badge/tests-154%20passing-22c55e?style=flat-square)](#实测基准与验证门禁)
 
 ![小旋风 XXF v1.1 风控实验室识别加噪滑块脚本并完成联合验签](./assets/demo-preview-zh.png)
 
@@ -135,15 +135,15 @@ flowchart LR
 
 ## 实测基准与验证门禁
 
-以下数据自测于 **2026-12-18**（Node 24 / Apple Silicon 及 GitHub Actions `ubuntu-latest` CI）：
+以下数据自测于 **2026-12-19**（Node 24 / Apple Silicon 及 GitHub Actions `ubuntu-latest` CI）：
 
 | 指标 | 实测结果 | 复现命令 |
 |---|---|---|
 | **全量冷构建耗时**（`sdk` + `client/server` + `demo` + `obfuscated`） | `~38 ms` | `npm run build:all -- --clean` |
 | **产物体积（gzip）** | `./client` `21.4 kB` · `./server` `12.4 kB` · 全量 IIFE `25.6 kB` · 混淆包 `26.3 kB` | `npm run build:all` |
-| **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `16` 文件 / `148` 用例全通过（Node 20 / 22 / 24） | `npm test` |
-| **红蓝对抗 TPR / FPR 矩阵（含真实 DOM 事件流回放）** | `0.0% FPR`（`0/10` 真人）· `100.0% TPR`（`14/14` 攻击） | `npm run bench:detection` |
-| **真实红队矩阵（实时 Playwright/CDP）** | 8 个攻击场景全部命中 · humanized-bezier 对照组 `0` 行为码 | `npm run redteam:browsers` |
+| **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `16` 文件 / `154` 用例全通过（Node 20 / 22 / 24） | `npm test` |
+| **红蓝对抗 TPR / FPR 矩阵（含真实 DOM 事件流回放）** | `0.0% FPR`（`0/11` 真人）· `100.0% TPR`（`15/15` 攻击） | `npm run bench:detection` |
+| **真实红队矩阵（实时 Playwright/CDP）** | `10/10` 门禁 — 8 个攻击场景全部命中 · 2 个人类化对照组（鼠标 + 触屏）`0` 行为码 | `npm run redteam:browsers` |
 | **跨内核真机 E2E**（CI 桌面 + 移动端触控） | Chromium / Firefox / WebKit 均 `24` 项校验（触控误罚 `0`） | `npm run e2e:browsers` |
 
 详见 [THREAT-MODEL.md](THREAT-MODEL.md):对手分级(T0-T3)、证据/声明矩阵与 mouse/touch 语义表。
