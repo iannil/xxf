@@ -1,4 +1,4 @@
-export const SDK_VERSION = '1.1.0-xxf';
+export const SDK_VERSION = '1.2.0-xxf';
 export const ALL_COLLECTOR_IDS = [
   'navigator', 'screen', 'canvas', 'webgl', 'fonts',
   'plugins', 'mediaCodecs', 'webrtc', 'mediaDevices', 'automation', 'audio'
@@ -22,11 +22,19 @@ export type RiskReasonCode =
   | 'auto.chrome_missing'
   | 'auto.empty_languages'
   | 'auto.iframe_mismatch'
+  | 'auto.proto_hook'
+  | 'auto.engine_ua_mismatch'
   | 'xcol.software_webgl'
   | 'xcol.os_font_mismatch'
   | 'xcol.mobile_touch_mismatch'
   | 'xcol.screen_bounds'
   | 'xcol.fp_noise_poisoned'
+  | 'xcol.gpu_os_mismatch'
+  | 'xcol.ua_ch_mismatch'
+  | 'xcol.headless_peripherals'
+  | 'xcol.http_ua_mismatch'
+  | 'xcol.uid_drifted'
+  | 'xcol.core_collector_missing'
   | 'bh.untrusted_events'
   | 'bh.cursor_teleport'
   | 'bh.no_approach_multi'
@@ -38,6 +46,8 @@ export type RiskReasonCode =
   | 'bh.uniform_key_cadence'
   | 'bh.zero_key_hold'
   | 'bh.synthetic_input'
+  | 'bh.zero_hover_dwell'
+  | 'bh.programmatic_scroll'
   | 'sl.uniform_dt'
   | 'sl.zero_movement'
   | 'sl.no_approach'
@@ -60,7 +70,7 @@ export interface CollectorResult<T = unknown> {
 }
 export interface AudioCollectorOptions {
   frequency?: number; bufferSize?: 256 | 512 | 1024 | 2048 | 4096 | 8192 | 16384;
-  fftSize?: number; autoResumeOnGesture?: boolean; keepStreamAlive?: boolean;
+  fftSize?: number; autoResumeOnGesture?: boolean; keepStreamAlive?: boolean; includeWaveformPreview?: boolean;
 }
 export interface AudioCollectorValue {
   state: AudioContextState | 'unsupported';
@@ -76,6 +86,7 @@ export interface BehaviorSummary {
   teleportCount: number; clickWithoutApproachCount: number;
   centerClickCount: number; centerClickRatio: number; zeroMovementRatio: number;
   avgClickHoldMs: number; shortHoldClickCount: number; avgHoverDwellMs: number;
+  hoverDwellSamples: number; wheelEvents: number; programmaticScrollCount: number; coalescedMoveCount: number;
   keyHoldAvgMs: number; keyHoldSamples: number; keyIntervalSamples: number; keyIntervalCv: number;
   pasteOrAutofillCount: number; syntheticInputCount: number;
 }
@@ -108,12 +119,22 @@ export type RiskHeaderInput =
   | CompactRiskHeaders
   | RiskHeaders
   | Record<string, string | readonly string[] | undefined>;
+export interface ClientEnvClaim { br: string; os: string; mob: boolean; lang: string; }
+export interface HttpConsistencyReport { checked: boolean; mismatch: boolean; details: string[]; }
+export interface FingerprintComparison {
+  similarity: number; comparableCount: number;
+  matched: CollectorId[]; changed: CollectorId[]; missing: CollectorId[];
+  sameDeviceLikelihood: 'high' | 'medium' | 'low';
+}
+
 export interface RiskSDKOptions {
   appKey?: string; secretKey?: string; keyId?: string; profile?: 'lab' | 'production'; allowDefaultSecret?: boolean;
-  consent?: boolean; disabledCollectors?: CollectorId[]; enableCdpConsoleProbe?: boolean; enableIframeProbe?: boolean;
+  consent?: boolean; disabledCollectors?: CollectorId[]; nonBlockingCollectors?: CollectorId[];
+  enableCdpConsoleProbe?: boolean; enableIframeProbe?: boolean; retainDebugArtifacts?: boolean;
+  exposeSnapshotOnFacade?: boolean;
   policy?: RiskPolicy; compactTokenReasons?: boolean; sliderFreshnessMs?: number;
   autoMountFacade?: boolean; mountGlobalShortcuts?: boolean; persistUid?: boolean;
-  asyncTimeoutMs?: number; audio?: AudioCollectorOptions; webrtc?: { iceServers?: RTCIceServer[] };
+  asyncTimeoutMs?: number; audio?: AudioCollectorOptions; webrtc?: { iceServers?: RTCIceServer[]; timeoutMs?: number };
 }
 export interface RiskSDK {
   init(): RiskSDK;
@@ -137,11 +158,11 @@ export interface XxfModuleFacade {
   version: string; getXxfToken(scene?: string, context?: TokenContext): string; getUidToken(): string;
   getRiskParams(scene?: string, context?: TokenContext): RiskHeaders;
   getCompactHeaders(scene?: string, context?: TokenContext): CompactRiskHeaders;
-  getSnapshot(): RiskSnapshot; resetBehavior(): void; clearSliderReport(): void;
+  getSnapshot?: () => RiskSnapshot; resetBehavior(): void; clearSliderReport(): void;
   resumeAudio(): Promise<AudioContextState | 'unsupported'>; releaseAudio(): Promise<void>; destroy(): Promise<void>;
 }
 export interface DecodeTokenOptions {
-  maxAgeMs?: number; nowMs?: number; clockSkewMs?: number;
+  maxAgeMs?: number; nowMs?: number; clockSkewMs?: number; maxTokenBytes?: number;
   expectedKind?: TokenKind | readonly TokenKind[];
   expectedScene?: string | readonly string[];
   expectedAppKey?: string;
@@ -159,7 +180,7 @@ export interface DecodedToken<T = Record<string, unknown>> {
 export interface XxfTokenPayload {
   v: number; app: string; sc: string; ts: number; nc: string; uid: string;
   au: string; am: number; bs: number; vl: RiskVerdictLabel;
-  br: string[]; bc?: RiskReasonCode[]; kid?: string; ch?: string; bd?: string;
+  br: string[]; bc?: RiskReasonCode[]; kid?: string; ch?: string; bd?: string; env?: ClientEnvClaim;
   fp: Record<string, string>; st: Record<string, CollectorStatus>;
   bh: Record<string, number>; sl: Record<string, unknown> | null;
 }
@@ -176,16 +197,21 @@ export interface VerifyRiskHeadersOptions extends Omit<DecodeTokenAsyncOptions, 
   requireBehavior?: boolean;
   maxHeaderDriftMs?: number;
   verifySliderTrail?: boolean;
+  verifyHttpHeaders?: boolean;
+  requiredCollectors?: readonly CollectorId[];
   policy?: RiskPolicy;
 }
 export interface VerifiedRiskHeaders {
   valid: boolean;
   error?: string;
   uid?: string;
+  persistedUid?: string | null;
+  uidDrifted?: boolean;
   scene?: string;
   appKey?: string;
   keyId?: string;
   verdict?: RiskVerdict;
+  httpConsistency?: HttpConsistencyReport;
   serverSliderReport?: SliderReport | null;
   tokens: {
     ua?: DecodedToken<XxfTokenPayload>;

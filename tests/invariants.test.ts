@@ -12,7 +12,14 @@ import { decodeToken, verifyRiskHeaders } from '../src/sdk/crypto/decoder';
 import { runCollector, stableStringify } from '../src/sdk/core/collector';
 import { analyzeSliderTrajectory } from '../src/sdk/behavior/slider';
 import { createBehaviorTracker } from '../src/sdk/behavior/tracker';
-import { createRiskSDK, DEFAULT_RISK_WEIGHTS, evaluateRisk, uninstallGlobalFacade } from '../src/sdk';
+import {
+  automationMaskToCodes,
+  compareFingerprints,
+  createRiskSDK,
+  DEFAULT_RISK_WEIGHTS,
+  evaluateRisk,
+  uninstallGlobalFacade
+} from '../src/sdk';
 import { createRealtimeAudioCollector } from '../src/sdk/collectors/audio';
 import { collectAutomation } from '../src/sdk/collectors/automation';
 import type { AutomationFingerprint } from '../src/sdk/collectors/automation';
@@ -546,6 +553,56 @@ describe('Formal Invariants — PROVED Properties (Including All Remediated Secu
     const t2 = encodeToken('XXF', { v: 1, app: 'a', sc: 's', ts: Date.now(), nc: '3'.repeat(32), uid: '2'.repeat(32), au: 'ok', am: 0, bs: 0, vl: 'HUMAN', br: [], fp: {}, st: {}, bh: {}, sl: null }, 'k');
     const smug = await verifyRiskHeaders({ 'xxf-ua': t1, 'xxf-token': t2 }, 'k');
     expect(smug.valid).toBe(false);
+  });
+
+  it('INV-38..41 (PROVED): 13-bit automationMask bijection, maxTokenBytes DoS guard, and compareFingerprints symmetry/reflexivity/bounds', () => {
+    // INV-38: 13-bit automationMask bijects 1-to-1 with unique auto.* reason codes
+    forAll(
+      arb.int(0, 8191),
+      (mask) => {
+        const codes = automationMaskToCodes(mask);
+        expect(new Set(codes).size).toBe(codes.length);
+        let popcount = 0;
+        for (let b = 0; b < 13; b++) if ((mask & (1 << b)) !== 0) popcount += 1;
+        expect(codes.length).toBe(popcount);
+        expect(codes.every((c) => c.startsWith('auto.'))).toBe(true);
+      },
+      { runs: 80 }
+    );
+
+    // INV-39: Oversized tokens fail closed before decode/HMAC
+    forAll(
+      arb.int(64, 512),
+      (cap) => {
+        const over = 'XXF1!' + 'A'.repeat(cap + 1);
+        const dec = decodeToken(over, 'k', { maxTokenBytes: cap });
+        expect(dec.valid).toBe(false);
+        expect(dec.error).toMatch(/maximum|size/i);
+      },
+      { runs: 30 }
+    );
+
+    // INV-40: compareFingerprints satisfies symmetry, reflexivity, and [0, 1] bounds
+    const hashes = ['', 'aaaa1111bbbb2222', 'cccc3333dddd4444', 'eeee5555ffff6666'];
+    forAll(
+      arb.record({
+        aNav: arb.oneOf(hashes), aScr: arb.oneOf(hashes), aCan: arb.oneOf(hashes), aGl: arb.oneOf(hashes), aAud: arb.oneOf(hashes),
+        bNav: arb.oneOf(hashes), bScr: arb.oneOf(hashes), bCan: arb.oneOf(hashes), bGl: arb.oneOf(hashes), bAud: arb.oneOf(hashes)
+      }),
+      (r) => {
+        const fpA = { navigator: r.aNav, screen: r.aScr, canvas: r.aCan, webgl: r.aGl, audio: r.aAud };
+        const fpB = { navigator: r.bNav, screen: r.bScr, canvas: r.bCan, webgl: r.bGl, audio: r.bAud };
+        const ab = compareFingerprints(fpA, fpB);
+        const ba = compareFingerprints(fpB, fpA);
+        expect(ab.similarity).toBe(ba.similarity);
+        expect(ab.similarity).toBeGreaterThanOrEqual(0);
+        expect(ab.similarity).toBeLessThanOrEqual(1);
+        expect(ab.matched.length + ab.changed.length).toBe(ab.comparableCount);
+        const aa = compareFingerprints(fpA, fpA);
+        if (aa.comparableCount > 0) expect(aa.similarity).toBe(1);
+      },
+      { runs: 60 }
+    );
   });
 });
 

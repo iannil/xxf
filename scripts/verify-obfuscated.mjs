@@ -11,7 +11,8 @@ const code = readFileSync(bundlePath, 'utf8');
 // Verify no plaintext decoder error string or sensitive probe property leaked into obfuscated bundle
 for (const forbidden of [
   'Unsupported token prefix', 'decodeTokenAsync', 'verifyRiskHeaders',
-  '.webdriver', '.OfflineAudioContext', '.movementX', '.getBoundingClientRect'
+  '.webdriver', '.OfflineAudioContext', '.movementX', '.getBoundingClientRect',
+  '.prototypeHooked', '.captureStackTrace', '.getCoalescedEvents'
 ]) {
   if (code.includes(forbidden)) {
     throw new Error(`Obfuscated bundle unexpectedly contains plaintext symbol: ${forbidden}`);
@@ -42,9 +43,10 @@ try {
     dom.window.__XXF_BUNDLE__?.decodeToken !== undefined ||
     dom.window.__XXF_BUNDLE__?.verifyRiskHeaders !== undefined ||
     xxfMod.decodeToken !== undefined ||
-    xxfMod.verifyRiskHeaders !== undefined
+    xxfMod.verifyRiskHeaders !== undefined ||
+    xxfMod.getSnapshot !== undefined
   ) {
-    throw new Error('Obfuscated bundle unexpectedly exposed decoder or verifier API!');
+    throw new Error('Obfuscated bundle unexpectedly exposed decoder, verifier, or production scoring oracle (getSnapshot)!');
   }
 
   const xxfToken = xxfMod.getXxfToken('obf_verify');

@@ -20,6 +20,7 @@ export function renderVerdictBar(
   const swGpu = Boolean((snapshot.collectors.webgl.value as WebGLFingerprint | null)?.isSoftwareRenderer);
   const farbling = Boolean(
     (snapshot.collectors.canvas.value as CanvasFingerprint | null)?.noisePoisoned ||
+    (snapshot.collectors.webgl.value as WebGLFingerprint | null)?.noisePoisoned ||
     (snapshot.collectors.audio.value as AudioCollectorValue | null)?.noisePoisoned
   );
   const [badgeCls, barCls] = STYLES[verdict.label];

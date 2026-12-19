@@ -1,7 +1,9 @@
 import type { AutomationFingerprint } from '../collectors/automation';
 import type { CanvasFingerprint } from '../collectors/canvas';
 import type { FontsFingerprint } from '../collectors/fonts';
+import type { MediaDevicesFingerprint } from '../collectors/mediaDevices';
 import type { NavigatorFingerprint } from '../collectors/navigator';
+import type { PluginsFingerprint } from '../collectors/plugins';
 import type { ScreenFingerprint } from '../collectors/screen';
 import type { WebGLFingerprint } from '../collectors/webgl';
 import type {
@@ -22,11 +24,19 @@ const RULES: Readonly<Record<RiskReasonCode, readonly [number, string]>> = {
   'auto.chrome_missing': [25, 'Desktop Chrome UA missing window.chrome runtime'],
   'auto.empty_languages': [20, 'Empty navigator.languages array'],
   'auto.iframe_mismatch': [40, 'Top-window vs iframe navigator mismatch'],
+  'auto.proto_hook': [35, 'Native browser prototype getter/method hooked'],
+  'auto.engine_ua_mismatch': [35, 'JS engine contradicts claimed browser User-Agent'],
   'xcol.software_webgl': [20, 'Software / virtual WebGL renderer'],
   'xcol.os_font_mismatch': [22, 'Claimed OS contradicts detected system fonts'],
   'xcol.mobile_touch_mismatch': [20, 'Mobile UA contradicts desktop pointer/touch hardware'],
   'xcol.screen_bounds': [20, 'Impossible screen available bounds (> physical dimensions)'],
-  'xcol.fp_noise_poisoned': [18, 'Randomized Canvas/Audio anti-fingerprint noise detected'],
+  'xcol.fp_noise_poisoned': [18, 'Randomized Canvas/WebGL/Audio anti-fingerprint noise detected'],
+  'xcol.gpu_os_mismatch': [24, 'Claimed OS contradicts WebGL GPU/driver'],
+  'xcol.ua_ch_mismatch': [24, 'User-Agent contradicts platform or Client Hints'],
+  'xcol.headless_peripherals': [16, 'Desktop Chrome reports zero media devices and zero plugins'],
+  'xcol.http_ua_mismatch': [28, 'HTTP request headers contradict JS navigator claims'],
+  'xcol.uid_drifted': [15, 'Session persistedUid differs from current device hardware UID'],
+  'xcol.core_collector_missing': [20, 'Required browser probe missing or failed'],
   'bh.untrusted_events': [35, 'Untrusted synthetic DOM events'],
   'bh.cursor_teleport': [22, 'Cursor teleported without path'],
   'bh.no_approach_multi': [30, 'Clicks without pointer approach'],
@@ -38,6 +48,8 @@ const RULES: Readonly<Record<RiskReasonCode, readonly [number, string]>> = {
   'bh.uniform_key_cadence': [18, 'Robotic uniform typing cadence'],
   'bh.zero_key_hold': [20, 'Synthetic near-zero key hold time'],
   'bh.synthetic_input': [22, 'DOM insertText without keydown'],
+  'bh.zero_hover_dwell': [14, 'Instant clicks with near-zero hover dwell'],
+  'bh.programmatic_scroll': [14, 'Programmatic scrolling without wheel/touch/key input'],
   'sl.uniform_dt': [20, 'Uniform slider timing interval'],
   'sl.zero_movement': [20, 'Slider drag missing hardware movementX/Y'],
   'sl.no_approach': [15, 'Slider grabbed without pointer approach'],
@@ -73,6 +85,22 @@ const MAC_FONTS = ['PingFang SC', 'Helvetica Neue', 'Menlo', 'Monaco', 'SF Pro D
 const WIN_FONTS = ['Segoe UI', 'Calibri', 'Cambria', 'Consolas', 'Tahoma', 'Microsoft YaHei', 'SimSun', 'SimHei'];
 const LINUX_FONTS = ['DejaVu Sans', 'Liberation Mono', 'Ubuntu', 'Noto Sans CJK SC'];
 
+const AUTOMATION_MASK_CODES: readonly RiskReasonCode[] = [
+  'auto.webdriver', 'auto.headless_ua', 'auto.zero_outer', 'auto.globals',
+  'auto.tostring_tamper', 'auto.coarse_clock', 'auto.cdp_runtime',
+  'auto.webdriver_own_prop', 'auto.chrome_missing', 'auto.empty_languages',
+  'auto.iframe_mismatch', 'auto.proto_hook', 'auto.engine_ua_mismatch'
+];
+
+export function automationMaskToCodes(mask: number): RiskReasonCode[] {
+  if (typeof mask !== 'number' || !Number.isFinite(mask) || mask <= 0) return [];
+  const out: RiskReasonCode[] = [];
+  for (let i = 0; i < AUTOMATION_MASK_CODES.length; i++) {
+    if ((mask & (1 << i)) !== 0) out.push(AUTOMATION_MASK_CODES[i]);
+  }
+  return out;
+}
+
 export function isRiskReasonCode(value: string): value is RiskReasonCode {
   return Object.prototype.hasOwnProperty.call(RULES, value);
 }
@@ -81,13 +109,51 @@ export function formatRiskReason(code: RiskReasonCode): string {
   return RULES[code]?.[1] ?? code;
 }
 
+function classifyOsFamily(text: string): 'macos' | 'ios' | 'windows' | 'android' | 'linux' | null {
+  if (!text) return null;
+  if (/iPhone|iPad|iPod|iOS/i.test(text)) return 'ios';
+  if (/Android/i.test(text)) return 'android';
+  if (/Macintosh|Mac OS X|MacIntel|macOS/i.test(text)) return 'macos';
+  if (/Windows NT|Win32|Win64|Windows/i.test(text)) return 'windows';
+  if (/Linux|X11|Ubuntu|CrOS/i.test(text)) return 'linux';
+  return null;
+}
+
 function detectOsFontMismatch(nav: NavigatorFingerprint | null, fonts: FontsFingerprint | null): boolean {
   if (!nav || !fonts || fonts.detectedCount < 3) return false;
   const set = new Set(fonts.detected);
-  if (LINUX_FONTS.filter((f) => set.has(f)).length < 2) return false;
-  const sig = `${nav.userAgent} ${nav.platform} ${nav.uaPlatform ?? ''}`;
-  if (/Macintosh|Mac OS X|MacIntel/i.test(sig) && !/iPhone|iPad|iPod/i.test(sig)) return !MAC_FONTS.some((f) => set.has(f));
-  if (/Windows NT|Win32|Win64|Windows/i.test(sig)) return !WIN_FONTS.some((f) => set.has(f));
+  const linuxHits = LINUX_FONTS.filter((f) => set.has(f)).length;
+  const macHits = MAC_FONTS.filter((f) => set.has(f)).length;
+  const winHits = WIN_FONTS.filter((f) => set.has(f)).length;
+  const claimed = classifyOsFamily(nav.userAgent) ?? classifyOsFamily(`${nav.platform} ${nav.uaPlatform ?? ''}`);
+  if (claimed === 'macos') return macHits === 0 && (linuxHits >= 2 || winHits >= 2);
+  if (claimed === 'windows') return winHits === 0 && (linuxHits >= 2 || macHits >= 2);
+  if (claimed === 'linux') return linuxHits === 0 && (macHits >= 3 || winHits >= 3);
+  return false;
+}
+
+function detectGpuOsMismatch(nav: NavigatorFingerprint | null, webgl: WebGLFingerprint | null): boolean {
+  if (!nav || !webgl) return false;
+  const gpu = `${webgl.unmaskedVendor ?? ''} ${webgl.unmaskedRenderer ?? ''} ${webgl.vendor ?? ''} ${webgl.renderer ?? ''}`.trim();
+  if (!gpu) return false;
+  const claimed = classifyOsFamily(nav.userAgent) ?? classifyOsFamily(`${nav.platform} ${nav.uaPlatform ?? ''}`);
+  if (claimed === 'macos' || claimed === 'ios') {
+    return /Direct3D|D3D11|D3D9|Microsoft Basic|Mesa\s+(?:Intel|AMD|DRI)|llvmpipe|softpipe/i.test(gpu);
+  }
+  if (claimed === 'windows') return /Apple\s+(?:GPU|M\d|A\d)|Metal/i.test(gpu);
+  if (claimed === 'linux') return /Direct3D|D3D11|D3D9|Apple\s+(?:GPU|M\d|A\d)/i.test(gpu);
+  return false;
+}
+
+function detectUaChMismatch(nav: NavigatorFingerprint | null): boolean {
+  if (!nav) return false;
+  const uaOs = classifyOsFamily(nav.userAgent);
+  const platOs = classifyOsFamily(nav.platform);
+  const chOs = nav.uaPlatform ? classifyOsFamily(nav.uaPlatform) : null;
+  if (uaOs && platOs && uaOs !== platOs && !(uaOs === 'ios' && platOs === 'macos') && !(uaOs === 'android' && platOs === 'linux')) return true;
+  if (uaOs && chOs && uaOs !== chOs) return true;
+  const uaDesktopOs = uaOs === 'macos' || uaOs === 'windows';
+  if (uaDesktopOs && nav.uaMobile === true && !/Mobile|Android|iPhone|iPad/i.test(nav.userAgent)) return true;
   return false;
 }
 
@@ -131,6 +197,8 @@ export function evaluateRisk(input: RiskEvaluationInput, policy: RiskPolicy = {}
     add(auto.chromeRuntimeMissing, 'auto.chrome_missing');
     add(auto.languagesEmpty, 'auto.empty_languages');
     add(auto.iframeMismatch, 'auto.iframe_mismatch');
+    add(Boolean(auto.prototypeHooked), 'auto.proto_hook');
+    add(Boolean(auto.engineUaMismatch), 'auto.engine_ua_mismatch');
   }
 
   const nav = cols?.navigator?.status === 'ok' ? (cols.navigator.value as NavigatorFingerprint | null) : null;
@@ -139,15 +207,23 @@ export function evaluateRisk(input: RiskEvaluationInput, policy: RiskPolicy = {}
   const fonts = cols?.fonts?.status === 'ok' ? (cols.fonts.value as FontsFingerprint | null) : null;
   const canvas = cols?.canvas?.status === 'ok' ? (cols.canvas.value as CanvasFingerprint | null) : null;
   const audio = cols?.audio?.status === 'ok' ? (cols.audio.value as AudioCollectorValue | null) : null;
+  const mediaDev = cols?.mediaDevices?.status === 'ok' ? (cols.mediaDevices.value as MediaDevicesFingerprint | null) : null;
+  const plugins = cols?.plugins?.status === 'ok' ? (cols.plugins.value as PluginsFingerprint | null) : null;
 
   add(Boolean(webgl?.isSoftwareRenderer), 'xcol.software_webgl', `(${webgl?.unmaskedRenderer || webgl?.renderer || 'sw'})`);
   add(detectOsFontMismatch(nav, fonts), 'xcol.os_font_mismatch');
+  add(detectGpuOsMismatch(nav, webgl), 'xcol.gpu_os_mismatch');
+  add(detectUaChMismatch(nav), 'xcol.ua_ch_mismatch');
   if (nav && scr) {
     const claimsMobile = nav.uaMobile === true || /Android|iPhone|iPad|Mobile/i.test(nav.userAgent);
     add(claimsMobile && nav.maxTouchPoints === 0 && scr.pointerCoarse === false && scr.hoverCapable === true, 'xcol.mobile_touch_mismatch');
   }
   if (scr) add((scr.width > 0 && scr.availWidth > scr.width) || (scr.height > 0 && scr.availHeight > scr.height), 'xcol.screen_bounds');
-  add(Boolean(canvas?.noisePoisoned || audio?.noisePoisoned), 'xcol.fp_noise_poisoned');
+  add(Boolean(canvas?.noisePoisoned || webgl?.noisePoisoned || audio?.noisePoisoned), 'xcol.fp_noise_poisoned');
+  if (nav && mediaDev && mediaDev.total === 0) {
+    const claimsDesktopChrome = /Chrome\/\d+/i.test(nav.userAgent) && !/Mobile|Android|iPhone|iPad|jsdom/i.test(nav.userAgent);
+    add(claimsDesktopChrome && ((plugins !== null && plugins.pluginCount === 0) || Boolean(webgl?.isSoftwareRenderer)), 'xcol.headless_peripherals');
+  }
 
   const b = input.behavior;
   if (b) {
@@ -157,7 +233,8 @@ export function evaluateRisk(input: RiskEvaluationInput, policy: RiskPolicy = {}
     const rawMv = b.rawPointerMoves ?? 0, zm = b.zeroMovementRatio ?? 0;
     const pm = b.pointerMoves ?? 0, pe = b.pointerEntropy ?? 0, sh = b.shortHoldClickCount ?? 0;
     const kp = b.keyPresses ?? 0, kc = b.keyIntervalCv ?? 0, khs = b.keyHoldSamples ?? 0, kh = b.keyHoldAvgMs ?? 0;
-    const si = b.syntheticInputCount ?? 0;
+    const si = b.syntheticInputCount ?? 0, hds = b.hoverDwellSamples ?? 0, hd = b.avgHoverDwellMs ?? 0;
+    const psc = b.programmaticScrollCount ?? 0;
 
     add(totalEvents >= 3 && trustedRatio < 0.5, 'bh.untrusted_events', `(${Math.round(trustedRatio * 100)}% trusted)`);
     if (teleportCount > 0) {
@@ -175,6 +252,8 @@ export function evaluateRisk(input: RiskEvaluationInput, policy: RiskPolicy = {}
     add(kp >= 8 && hasKeyCadence && kc >= 0 && kc < 0.08, 'bh.uniform_key_cadence', `(cv=${kc})`);
     add(khs >= 5 && kh >= 0 && kh < 8, 'bh.zero_key_hold', `(${kh}ms)`);
     add(si >= 2, 'bh.synthetic_input', `(${si}x)`);
+    add(hds >= 3 && hd >= 0 && hd <= 12, 'bh.zero_hover_dwell', `(${hd}ms)`);
+    add(psc >= 5, 'bh.programmatic_scroll', `(${psc}x)`);
   }
 
   const s = input.slider;

@@ -67,7 +67,7 @@ function findMatching(src, start, openCh, closeCh) {
 }
 
 function stripParamDefaults(paramsText) {
-  let out = '', depth = 0, str = 0, esc = false;
+  let out = '', depth = 0, str = 0, esc = false, lastTopComma = -1;
   for (let i = 0; i < paramsText.length; i++) {
     const ch = paramsText[i], c = paramsText.charCodeAt(i);
     if (str) {
@@ -81,34 +81,34 @@ function stripParamDefaults(paramsText) {
     if (ch === '=' && paramsText[i + 1] === '>') { out += '=>'; i++; continue; }
     if (ch === '(' || ch === '{' || ch === '[' || ch === '<') { depth++; out += ch; continue; }
     if (ch === ')' || ch === '}' || ch === ']' || ch === '>') { depth--; out += ch; continue; }
+    if (depth === 0 && ch === ',') { lastTopComma = out.length; out += ch; continue; }
     // Default initializer ` = expr` at top parameter level (ignore `=>`)
     if (depth === 0 && ch === '=' && paramsText[i + 1] !== '>' && paramsText[i - 1] !== '!' && paramsText[i - 1] !== '=') {
       // Turn `name: Type = val` into `name?: Type`, or `name = val` into `name?: inferred`
       let j = i + 1, d2 = 0, s2 = 0, e2 = false;
-        for (; j < paramsText.length; j++) {
-          const cj = paramsText[j], cc = paramsText.charCodeAt(j);
-          if (s2) { if (e2) e2 = false; else if (cc === 92) e2 = true; else if (cc === s2) s2 = 0; continue; }
-          if (cc === 34 || cc === 39 || cc === 96) { s2 = cc; continue; }
-          if (cj === '=' && paramsText[j + 1] === '>') { j++; continue; }
-          if (cj === '(' || cj === '{' || cj === '[' || cj === '<') d2++;
-          else if (cj === ')' || cj === '}' || cj === ']' || cj === '>') d2--;
-          else if (d2 === 0 && cj === ',') break;
-        }
+      for (; j < paramsText.length; j++) {
+        const cj = paramsText[j], cc = paramsText.charCodeAt(j);
+        if (s2) { if (e2) e2 = false; else if (cc === 92) e2 = true; else if (cc === s2) s2 = 0; continue; }
+        if (cc === 34 || cc === 39 || cc === 96) { s2 = cc; continue; }
+        if (cj === '=' && paramsText[j + 1] === '>') { j++; continue; }
+        if (cj === '(' || cj === '{' || cj === '[' || cj === '<') d2++;
+        else if (cj === ')' || cj === '}' || cj === ']' || cj === '>') d2--;
+        else if (d2 === 0 && cj === ',') break;
+      }
       const defaultExpr = paramsText.slice(i + 1, j).trim();
-      const lastComma = out.lastIndexOf(',');
-      const seg = out.slice(lastComma + 1);
+      const seg = out.slice(lastTopComma + 1);
       const colonIdx = seg.indexOf(':');
       if (colonIdx !== -1) {
         const pname = seg.slice(0, colonIdx).trimEnd();
         const ptype = seg.slice(colonIdx + 1).trim();
-        out = out.slice(0, lastComma + 1) + (pname.endsWith('?') ? pname : `${pname}?`) + `: ${ptype}`;
+        out = out.slice(0, lastTopComma + 1) + (pname.endsWith('?') ? pname : `${pname}?`) + `: ${ptype}`;
       } else {
         const pname = seg.trimEnd();
         const inferred =
           /^(true|false)$/.test(defaultExpr) ? 'boolean' :
           /^-?(?:0x[\da-f]+|\d+(?:\.\d+)?)$/i.test(defaultExpr) ? 'number' :
           /^['"`]|DEFAULT_SECRET_KEY/.test(defaultExpr) ? 'string' : 'unknown';
-        out = out.slice(0, lastComma + 1) + (pname.endsWith('?') ? pname : `${pname}?`) + `: ${inferred}`;
+        out = out.slice(0, lastTopComma + 1) + (pname.endsWith('?') ? pname : `${pname}?`) + `: ${inferred}`;
       }
       i = j - 1;
       continue;
@@ -118,8 +118,10 @@ function stripParamDefaults(paramsText) {
   return out;
 }
 
+const ENTRY_BARRELS = new Set(['index.ts', 'client.ts', 'server.ts']);
+
 function generateDtsForSource(relPath, src) {
-  if (relPath === 'index.ts') return src;
+  if (ENTRY_BARRELS.has(relPath)) return src;
 
   const lines = [];
   // Keep type-only imports and extract `type X` from mixed imports
@@ -308,8 +310,8 @@ function emitDeclarations(sdkOutDir) {
     const dts = rewriteRelativeSpecifiers(generateDtsForSource(rel, readFileSync(file, 'utf8')), dirname(file));
     writeFileSync(outFile, dts, 'utf8');
     emitted.push(outFile);
-    if (rel === 'index.ts') {
-      const ctsFile = resolve(sdkOutDir, 'index.d.cts');
+    if (ENTRY_BARRELS.has(rel)) {
+      const ctsFile = resolve(sdkOutDir, rel.replace(/\.ts$/, '.d.cts'));
       writeFileSync(ctsFile, generateCtsEntry(dts), 'utf8');
       emitted.push(ctsFile);
     }
@@ -344,7 +346,7 @@ const REGEX_PRECEDING_PUNCT = new Set('=([,;:?!&|^~+-*%<>{}');
 const SENSITIVE_PROPS = new Set([
   'webdriver', 'webdriverOwnProperty', 'cdpRuntimeDetected', 'headlessUa', 'automationGlobals',
   'nativeToStringTampered', 'coarsePerformanceClock', 'chromeRuntimeMissing', 'languagesEmpty',
-  'iframeMismatch', 'isSoftwareRenderer', 'noisePoisoned', 'userAgent', 'userAgentData',
+  'iframeMismatch', 'prototypeHooked', 'engineUaMismatch', 'isSoftwareRenderer', 'noisePoisoned', 'userAgent', 'userAgentData',
   'hardwareConcurrency', 'deviceMemory', 'maxTouchPoints', 'languages', 'pdfViewerEnabled',
   'plugins', 'mimeTypes', 'AudioContext', 'webkitAudioContext', 'OfflineAudioContext',
   'webkitOfflineAudioContext', 'createOscillator', 'createDynamicsCompressor', 'createAnalyser',
@@ -352,7 +354,9 @@ const SENSITIVE_PROPS = new Set([
   'createDataChannel', 'createOffer', 'setLocalDescription', 'mediaDevices', 'enumerateDevices',
   'toDataURL', 'isPointInPath', 'measureText', 'getShaderPrecisionFormat', 'getSupportedExtensions',
   'readPixels', 'getBoundingClientRect', 'movementX', 'movementY', 'isTrusted', 'pointerType',
-  'outerWidth', 'outerHeight', 'contentWindow'
+  'outerWidth', 'outerHeight', 'contentWindow', 'captureStackTrace', 'mozInnerScreenX',
+  'getCoalescedEvents', 'getOwnPropertyDescriptor', 'programmaticScrollCount', 'hoverDwellSamples',
+  'exposeSnapshotOnFacade'
 ]);
 
 function decodeTemplateChunk(raw) {
@@ -623,7 +627,7 @@ function computeInputFingerprint(targets, opts = {}) {
   const buildDefineDigest = createHash('sha256')
     .update(JSON.stringify([opts.secretKey ?? '', opts.appKey ?? '', opts.keyId ?? '']))
     .digest('hex');
-  h.update('xxf-build-v3|' + [...targets].sort().join(',') + '|legacy=' + (opts.legacyObfuscator ? '1' : '0') + '|def=' + buildDefineDigest);
+  h.update('xxf-build-v4|' + [...targets].sort().join(',') + '|legacy=' + (opts.legacyObfuscator ? '1' : '0') + '|def=' + buildDefineDigest);
   const files = [
     ...walkFiles(resolve(ROOT, 'src')),
     resolve(ROOT, 'index.html'),
@@ -679,7 +683,7 @@ export function createBuilder() {
   async function ensureContexts() {
     if (contexts) return contexts;
     const sdkOut = resolve(ROOT, 'dist/sdk');
-    const [sdkEs, sdkCjs, sdkIife, demo, obfRaw] = await Promise.all([
+    const [sdkEs, sdkCjs, sdkIife, clientEs, clientCjs, serverEs, serverCjs, demo, obfRaw] = await Promise.all([
       esbuild.context({
         entryPoints: [resolve(ROOT, 'src/sdk/index.ts')],
         bundle: true, format: 'esm', target: 'es2020', minify: true, sourcemap: true,
@@ -697,6 +701,26 @@ export function createBuilder() {
         footer: { js: 'if(typeof globalThis!=="undefined")globalThis.XXF=XXF;' }
       }),
       esbuild.context({
+        entryPoints: [resolve(ROOT, 'src/sdk/client.ts')],
+        bundle: true, format: 'esm', target: 'es2020', minify: true, sourcemap: true,
+        outfile: resolve(sdkOut, 'xxf-client.es.js'), write: false
+      }),
+      esbuild.context({
+        entryPoints: [resolve(ROOT, 'src/sdk/client.ts')],
+        bundle: true, format: 'cjs', target: 'es2020', minify: true, sourcemap: true,
+        outfile: resolve(sdkOut, 'xxf-client.cjs'), write: false
+      }),
+      esbuild.context({
+        entryPoints: [resolve(ROOT, 'src/sdk/server.ts')],
+        bundle: true, format: 'esm', target: 'es2020', minify: true, sourcemap: true,
+        outfile: resolve(sdkOut, 'xxf-server.es.js'), write: false
+      }),
+      esbuild.context({
+        entryPoints: [resolve(ROOT, 'src/sdk/server.ts')],
+        bundle: true, format: 'cjs', target: 'es2020', minify: true, sourcemap: true,
+        outfile: resolve(sdkOut, 'xxf-server.cjs'), write: false
+      }),
+      esbuild.context({
         entryPoints: [resolve(ROOT, 'src/demo/main.ts')],
         bundle: true, format: 'esm', target: 'es2020', minify: true,
         entryNames: 'assets/index-[hash]', assetNames: 'assets/[name]-[hash]',
@@ -708,7 +732,7 @@ export function createBuilder() {
         define: { __XXF_BUILD_SECRET__: '""', __XXF_BUILD_APP_KEY__: '""', __XXF_BUILD_KEY_ID__: '""' }
       })
     ]);
-    contexts = { sdkEs, sdkCjs, sdkIife, demo, obfRaw };
+    contexts = { sdkEs, sdkCjs, sdkIife, clientEs, clientCjs, serverEs, serverCjs, demo, obfRaw };
     return contexts;
   }
 
@@ -731,7 +755,7 @@ export function createBuilder() {
       tasks.push((async () => {
         const sdkOut = resolve(ROOT, 'dist/sdk');
         mkdirSync(sdkOut, { recursive: true });
-        const [esRes, cjsRes, iifeRes] = await Promise.all([
+        const [esRes, cjsRes, iifeRes, clientEsRes, clientCjsRes, serverEsRes, serverCjsRes] = await Promise.all([
           runBuild('sdkEs', {
             entryPoints: [resolve(ROOT, 'src/sdk/index.ts')],
             bundle: true, format: 'esm', target: 'es2020', minify: true, sourcemap: true,
@@ -747,10 +771,34 @@ export function createBuilder() {
             bundle: true, format: 'iife', globalName: 'XXF', target: 'es2020', minify: true, sourcemap: true,
             outfile: resolve(sdkOut, 'xxf.iife.js'), write: false,
             footer: { js: 'if(typeof globalThis!=="undefined")globalThis.XXF=XXF;' }
+          }),
+          runBuild('clientEs', {
+            entryPoints: [resolve(ROOT, 'src/sdk/client.ts')],
+            bundle: true, format: 'esm', target: 'es2020', minify: true, sourcemap: true,
+            outfile: resolve(sdkOut, 'xxf-client.es.js'), write: false
+          }),
+          runBuild('clientCjs', {
+            entryPoints: [resolve(ROOT, 'src/sdk/client.ts')],
+            bundle: true, format: 'cjs', target: 'es2020', minify: true, sourcemap: true,
+            outfile: resolve(sdkOut, 'xxf-client.cjs'), write: false
+          }),
+          runBuild('serverEs', {
+            entryPoints: [resolve(ROOT, 'src/sdk/server.ts')],
+            bundle: true, format: 'esm', target: 'es2020', minify: true, sourcemap: true,
+            outfile: resolve(sdkOut, 'xxf-server.es.js'), write: false
+          }),
+          runBuild('serverCjs', {
+            entryPoints: [resolve(ROOT, 'src/sdk/server.ts')],
+            bundle: true, format: 'cjs', target: 'es2020', minify: true, sourcemap: true,
+            outfile: resolve(sdkOut, 'xxf-server.cjs'), write: false
           })
         ]);
         const keep = new Set();
-        for (const f of [...esRes.outputFiles, ...cjsRes.outputFiles, ...iifeRes.outputFiles]) {
+        for (const f of [
+          ...esRes.outputFiles, ...cjsRes.outputFiles, ...iifeRes.outputFiles,
+          ...clientEsRes.outputFiles, ...clientCjsRes.outputFiles,
+          ...serverEsRes.outputFiles, ...serverCjsRes.outputFiles
+        ]) {
           writeFileSync(f.path, f.contents);
           keep.add(f.path);
         }

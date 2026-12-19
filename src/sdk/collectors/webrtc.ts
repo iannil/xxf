@@ -6,7 +6,7 @@ export interface WebRTCFingerprint {
   supported: boolean; rtpCodecs: string[]; candidateTypes: string[]; hasMdns: boolean; sdpHash: string;
 }
 
-export async function collectWebRTC(iceServers: RTCIceServer[] = []): Promise<CollectorExecutionOutput<WebRTCFingerprint>> {
+export async function collectWebRTC(iceServers: RTCIceServer[] = [], timeoutMs = 600): Promise<CollectorExecutionOutput<WebRTCFingerprint>> {
   if (typeof window === 'undefined' || typeof window.RTCPeerConnection !== 'function') {
     return { status: 'unsupported', value: null, error: 'RTCPeerConnection unavailable' };
   }
@@ -19,7 +19,7 @@ export async function collectWebRTC(iceServers: RTCIceServer[] = []): Promise<Co
     let hasMdns = false;
 
     const gatherDone = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, 900);
+      timer = setTimeout(resolve, timeoutMs);
       pc!.onicecandidate = (ev) => {
         if (!ev.candidate) { if (timer !== undefined) { clearTimeout(timer); timer = undefined; } resolve(); return; }
         const raw = ev.candidate.candidate || '';

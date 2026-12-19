@@ -54,6 +54,7 @@ const E2E_HTML = `<!doctype html>
         return origSP.apply(this, args);
       };
     }
+    window.__XXF_OPTIONS__ = { exposeSnapshotOnFacade: true };
   </script>
   <script src="/obfuscated/xxf.min.js"></script>
 </head>
@@ -96,6 +97,8 @@ const E2E_HTML = `<!doctype html>
 
       checks.all11Settled = Object.values(snap.collectors).every((c) => c.status !== 'pending');
       checks.headScriptFontsSettledOk = snap.collectors.fonts?.status === 'ok' && (snap.collectors.fonts?.value?.testedCount ?? 0) >= 30;
+      checks.noFalseProtoHookOrEngineMismatch = snap.collectors.automation?.value?.flags?.prototypeHooked === false && snap.collectors.automation?.value?.flags?.engineUaMismatch === false;
+      checks.prodSlimDroppedDataUrlAndWaveform = snap.collectors.canvas?.value?.dataUrl === '' && (audioVal?.waveformPreview?.length ?? 0) === 0;
       checks.audioOk = snap.collectors.audio?.status === 'ok' && Boolean(snap.collectors.audio?.hash);
       checks.audioUsedOfflineContext = window.__E2E_METRICS__.offlineRenderCalls >= 1;
       checks.audioZeroScriptProcessor = window.__E2E_METRICS__.scriptProcessorCalls === 0;
@@ -145,8 +148,13 @@ const E2E_HTML = `<!doctype html>
       if (!keepAlive) {
         await window.__xxfModule.destroy();
         checks.destroyUnmountedFacade = typeof window.__xxfModule === 'undefined' && typeof window.getXxfToken === 'undefined';
+        // Verify default production facade hides getSnapshot oracle
+        const oracleSdk = createRiskSDK({ profile: 'production', secretKey: 'e2e-oracle-key', autoMountFacade: true, persistUid: false, disabledCollectors: ['audio', 'webrtc'] }).init();
+        checks.prodDefaultHidesSnapshotOracle = Boolean(window.__xxfModule && typeof window.__xxfModule.getSnapshot === 'undefined');
+        await oracleSdk.destroy();
       } else {
         checks.destroyUnmountedFacade = true;
+        checks.prodDefaultHidesSnapshotOracle = true;
       }
       checks.zeroErrorsAndWarnings = window.__E2E_METRICS__.pageErrors.length === 0 && window.__E2E_METRICS__.consoleErrors.length === 0 && window.__E2E_METRICS__.consoleWarnings.length === 0;
 

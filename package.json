@@ -1,6 +1,6 @@
 {
   "name": "xxf-risk-sdk",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -17,6 +17,26 @@
       "require": {
         "types": "./dist/sdk/index.d.cts",
         "default": "./dist/sdk/xxf.cjs"
+      }
+    },
+    "./client": {
+      "import": {
+        "types": "./dist/sdk/client.d.ts",
+        "default": "./dist/sdk/xxf-client.es.js"
+      },
+      "require": {
+        "types": "./dist/sdk/client.d.cts",
+        "default": "./dist/sdk/xxf-client.cjs"
+      }
+    },
+    "./server": {
+      "import": {
+        "types": "./dist/sdk/server.d.ts",
+        "default": "./dist/sdk/xxf-server.es.js"
+      },
+      "require": {
+        "types": "./dist/sdk/server.d.cts",
+        "default": "./dist/sdk/xxf-server.cjs"
       }
     },
     "./iife": "./dist/sdk/xxf.iife.js",

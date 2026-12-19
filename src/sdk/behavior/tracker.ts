@@ -15,7 +15,9 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
   let keyPresses = 0, scrolls = 0, visibilityChanges = 0, totalEvents = 0, trustedEvents = 0;
   let teleportCount = 0, clickWithoutApproachCount = 0, centerClickCount = 0;
   let shortHoldClickCount = 0, keyHoldSamples = 0, pasteOrAutofillCount = 0, syntheticInputCount = 0;
+  let wheelEvents = 0, programmaticScrollCount = 0, coalescedMoveCount = 0;
   let lastPointerTs = 0, lastScrollTs = 0, lastKeyTs = 0, lastNotifyTs = 0, lastTouchTs = 0, lastMouseDownTs = 0;
+  let lastWheelTs = 0, lastPointerDownTs = 0;
   let lastRaw: { x: number; y: number; t: number } | null = null;
   let pendingMouseDown: { t: number; x: number; y: number } | null = null;
   const pointerRing: Array<{ x: number; y: number }> = [], approachRing: Array<{ x: number; y: number; t: number }> = [];
@@ -30,17 +32,20 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
   const trust = (ev: Event) => { totalEvents += 1; if (ev.isTrusted) trustedEvents += 1; };
 
   const onPointerMove = (ev: Event) => {
-    const now = Date.now(), pe = ev as PointerEvent & { movementX?: number; movementY?: number };
+    const now = Date.now(), pe = ev as PointerEvent & { movementX?: number; movementY?: number; getCoalescedEvents?: () => unknown[] };
     const x = pe.clientX ?? 0, y = pe.clientY ?? 0;
     const isTouchLike = pe.pointerType === 'touch' || pe.pointerType === 'pen';
     if (isTouchLike && ev.isTrusted) lastTouchTs = now;
+    if (!isTouchLike && typeof pe.getCoalescedEvents === 'function') {
+      try { if (pe.getCoalescedEvents().length > 1) coalescedMoveCount += 1; } catch { /* ignore */ }
+    }
     if (lastRaw && !isTouchLike) {
-      const dist = Math.hypot(x - lastRaw.x, y - lastRaw.y);
+      const dist = Math.hypot(x - lastRaw.x, y - lastRaw.y), dt = now - lastRaw.t;
       if (dist > 0.5) {
         rawPointerMoves += 1;
         const zeroMv = typeof pe.movementX === 'number' && typeof pe.movementY === 'number' && pe.movementX === 0 && pe.movementY === 0;
         if (zeroMv) zeroMovementMoves += 1;
-        if (now - lastRaw.t <= 120 && dist > 260 && zeroMv) teleportCount += 1;
+        if ((dt <= 120 && dist > 260 && zeroMv) || (dt <= 30 && dist > 320)) teleportCount += 1;
       }
     }
     pushCap(approachRing, 24, (lastRaw = { x, y, t: now }));
@@ -51,6 +56,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
   const onPointerDown = (ev: Event) => {
     const now = Date.now(), pe = ev as PointerEvent, pt = pe.pointerType;
     const isTouchLike = pt === 'touch' || pt === 'pen';
+    lastPointerDownTs = now;
     if (ev.isTrusted) {
       if (isTouchLike) lastTouchTs = now;
       else if (pt === 'mouse' && now - lastTouchTs > 50) lastMouseDownTs = now;
@@ -83,8 +89,10 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     const isTouchClick = me.pointerType === 'touch' || me.pointerType === 'pen' || (lastTouchTs > 0 && lastTouchTs >= lastMouseDownTs && now - lastTouchTs <= 800);
     if (!(cx === 0 && cy === 0 && me.detail === 0)) {
       if (!isTouchClick) {
-        if (!lastRaw || now - lastRaw.t > 350) clickWithoutApproachCount += 1;
-        else if (Math.hypot(cx - lastRaw.x, cy - lastRaw.y) > 120) teleportCount += 1;
+        const distToLast = lastRaw ? Math.hypot(cx - lastRaw.x, cy - lastRaw.y) : Infinity;
+        // Exempt humans who already hovered onto the target and paused >350ms to read before clicking
+        if (!lastRaw || (now - lastRaw.t > 350 && distToLast > 24)) clickWithoutApproachCount += 1;
+        else if (distToLast > 120) teleportCount += 1;
         // Measure pre-click hover dwell near click coordinates
         let earliestNear = -1;
         for (let i = approachRing.length - 1; i >= 0 && now - approachRing[i].t <= 2000; i--) {
@@ -134,13 +142,28 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
       pasteOrAutofillCount += 1;
       return;
     }
-    if (it === 'insertText' && !ie.isComposing && (lastKeyTs === 0 || Date.now() - lastKeyTs > 500)) {
+    const noRecentKey = lastKeyTs === 0 || Date.now() - lastKeyTs > 500;
+    if (!ie.isComposing && noRecentKey && (it === 'insertText' || (it === undefined && !ev.isTrusted))) {
       syntheticInputCount += 1;
       emit();
     }
   };
 
-  const onScroll = (ev: Event) => { const now = Date.now(); if (now - lastScrollTs >= 50) { lastScrollTs = now; scrolls += 1; trust(ev); emit(); } };
+  const onWheel = () => { lastWheelTs = Date.now(); wheelEvents += 1; };
+
+  const onScroll = (ev: Event) => {
+    const now = Date.now();
+    if (now - lastScrollTs >= 50) {
+      lastScrollTs = now; scrolls += 1; trust(ev);
+      const hasPhysicalDriver =
+        (lastWheelTs > 0 && now - lastWheelTs <= 400) ||
+        (lastTouchTs > 0 && now - lastTouchTs <= 800) ||
+        (lastPointerDownTs > 0 && now - lastPointerDownTs <= 1500) ||
+        (lastKeyTs > 0 && now - lastKeyTs <= 400);
+      if (!hasPhysicalDriver) programmaticScrollCount += 1;
+      emit();
+    }
+  };
 
   // Reset stale pointer state when leaving window/tab to prevent dual-monitor false teleports
   const onLeaveOrBlur = () => { lastRaw = null; pendingMouseDown = null; };
@@ -179,7 +202,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     const capOpt = on ? { passive: true, capture: true } : { capture: true };
     for (const [e, fn] of [
       ['pointermove', onPointerMove], ['click', onClick], ['keydown', onKeyDown],
-      ['keyup', onKeyUp], ['scroll', onScroll], ['blur', onLeaveOrBlur]
+      ['keyup', onKeyUp], ['wheel', onWheel], ['scroll', onScroll], ['blur', onLeaveOrBlur]
     ] as const) window[m](e, fn, opt);
     for (const [e, fn] of [
       ['pointerdown', onPointerDown], ['pointerup', onPointerUp],
@@ -197,7 +220,9 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     keyPresses = scrolls = visibilityChanges = totalEvents = trustedEvents = 0;
     teleportCount = clickWithoutApproachCount = centerClickCount = 0;
     shortHoldClickCount = keyHoldSamples = pasteOrAutofillCount = syntheticInputCount = 0;
+    wheelEvents = programmaticScrollCount = coalescedMoveCount = 0;
     lastPointerTs = lastScrollTs = lastKeyTs = lastNotifyTs = lastTouchTs = lastMouseDownTs = 0;
+    lastWheelTs = lastPointerDownTs = 0;
     lastRaw = null; pendingMouseDown = null; keyDownAt.clear();
     pointerRing.length = approachRing.length = keyIntervals.length = keyHolds.length = clickHolds.length = hoverDwells.length = 0;
   };
@@ -220,7 +245,8 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
         centerClickRatio: measurableClicks ? round(centerClickCount / measurableClicks, 3) : 0,
         zeroMovementRatio: rawPointerMoves < 5 ? 0 : round(zeroMovementMoves / rawPointerMoves, 3),
         avgClickHoldMs: round(meanOf(clickHolds), 2), shortHoldClickCount,
-        avgHoverDwellMs: round(meanOf(hoverDwells), 2),
+        avgHoverDwellMs: round(meanOf(hoverDwells), 2), hoverDwellSamples: hoverDwells.length,
+        wheelEvents, programmaticScrollCount, coalescedMoveCount,
         keyHoldAvgMs: round(meanOf(keyHolds), 2), keyHoldSamples,
         keyIntervalSamples: keyIntervals.length,
         keyIntervalCv: keyIntervals.length >= 5 && keyMean > 0 ? round(keyStd / keyMean, 4) : 0,

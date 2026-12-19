@@ -24,8 +24,8 @@ export function collectScreen(): CollectorExecutionOutput<ScreenFingerprint> {
     prefersDark: match('(prefers-color-scheme: dark)'), pointerCoarse, hoverCapable
   };
 
-  // Stable panel kernel for UID: invariant to dark/light switch, phone rotation, and Dock/taskbar resize
+  // Stable panel kernel for UID: invariant to dark/light switch, phone rotation, browser DPR zoom, and Dock/taskbar resize
   const minDim = Math.min(width, height), maxDim = Math.max(width, height);
-  const hashInput = `${minDim}x${maxDim}|${colorDepth}|${pixelDepth}|${devicePixelRatio}|${pointerCoarse}|${hoverCapable}`;
+  const hashInput = `${minDim}x${maxDim}|${colorDepth}|${pixelDepth}|${pointerCoarse}|${hoverCapable}`;
   return { status: 'ok', hashInput, value };
 }

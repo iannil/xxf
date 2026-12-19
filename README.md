@@ -7,10 +7,11 @@ English | [简体中文](./README.zh-CN.md)
 [![CI](https://github.com/iannil/xxf/actions/workflows/ci.yml/badge.svg)](https://github.com/iannil/xxf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/iannil/xxf?style=flat-square)](https://github.com/iannil/xxf/stargazers)
-[![Version: v1.1.0](https://img.shields.io/badge/version-v1.1.0-3178c6?style=flat-square)](./package.json)
+[![Version: v1.2.0](https://img.shields.io/badge/version-v1.2.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
-[![Browser Gzip: 18.8 kB](https://img.shields.io/badge/browser%20gzip-18.8%20kB-0284c7?style=flat-square)](#verified-benchmarks)
-[![Tests: 108 Passing](https://img.shields.io/badge/tests-108%20passing-22c55e?style=flat-square)](#verified-benchmarks)
+[![Client Gzip: 21.4 kB](https://img.shields.io/badge/client%20gzip-21.4%20kB-0284c7?style=flat-square)](#verified-benchmarks)
+[![Server Gzip: 12.4 kB](https://img.shields.io/badge/server%20gzip-12.4%20kB-0284c7?style=flat-square)](#verified-benchmarks)
+[![Tests: 120 Passing](https://img.shields.io/badge/tests-120%20passing-22c55e?style=flat-square)](#verified-benchmarks)
 
 ![XXF v1.1 Risk Lab catching a white-noise slider bot and verifying signed risk headers](./assets/demo-preview.png)
 
@@ -32,17 +33,18 @@ npm run dev
 # → open http://localhost:5173 (11 live probes, noise-bot slider sim & bundle verifier)
 ```
 
-### 2. Integrate in Browser + Node.js (TypeScript / ESM / CJS)
+### 2. Integrate in Browser + Node.js / Edge (Dedicated `./client` & `./server` Subpaths)
 
 ```ts
-import { createRiskSDK, verifyRiskHeaders } from 'xxf-risk-sdk'; // or require('xxf-risk-sdk')
+// Browser (decoder physically excluded, 21.4 kB gzip)
+import { createRiskSDK } from 'xxf-risk-sdk/client';
 
-// Browser: production mode uses OfflineAudioContext + compact reason codes + explicit secretKey
 const sdk = createRiskSDK({
   appKey: 'my-web-app',
-  profile: 'production',
+  profile: 'production',             // OfflineAudioContext + slim artifacts + hides facade scoring oracle
   secretKey: import.meta.env.VITE_XXF_TOKEN_KEY,
   keyId: 'k2026',
+  nonBlockingCollectors: ['webrtc'], // Never block ready() on slow ICE gathering
   consent: true
 }).init();
 
@@ -53,17 +55,24 @@ await fetch('/api/checkout', sdk.attachHeaders(
   { challenge: serverNonce, bind: 'POST:/api/checkout' }
 ));
 
-// Server (Node.js): zero-downtime keyring rotation + replay defense + trail recomputation
+// Server / Edge (Node >= 20, Cloudflare Workers, Vercel Edge, Bun, Deno — 12.4 kB gzip)
+import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server';
+
 const res = await verifyRiskHeaders(
-  req.headers,
+  req.headers, // Automatically verifies HTTP User-Agent / Sec-CH-UA-* vs JS navigator claims
   { k2026: process.env.XXF_KEY_CURRENT!, k2025: process.env.XXF_KEY_PREVIOUS! },
   {
     expectedAppKey: 'my-web-app', expectedScene: 'checkout', expectedChallenge: serverNonce,
     expectedBind: 'POST:/api/checkout', requireUid: true, requireBehavior: true, maxAgeMs: 60_000,
+    requiredCollectors: ['automation', 'webgl'],
     consumeNonce: async (nc, ttlMs) => Boolean(await redis.set(`xxf:nc:${nc}`, '1', 'PX', ttlMs ?? 60_000, 'NX'))
   }
 );
-// → { valid: true, uid, keyId: 'k2026', verdict: { label, botScore, codes }, serverSliderReport }
+// → { valid: true, uid, persistedUid, uidDrifted, keyId: 'k2026', httpConsistency, verdict, serverSliderReport }
+
+// Stateless device similarity (handles external-monitor / zoom partial drift)
+const drift = compareFingerprints(prevFp, res.tokens.ua!.payload!.fp);
+// → { similarity: 0.92, matched: [...], changed: ['screen'], sameDeviceLikelihood: 'high' }
 ```
 
 ### 3. Drop-in `<script>` with build-time secret injection (strict CSP-safe)
@@ -87,12 +96,12 @@ Works out of the box? ⭐ [Star `iannil/xxf`](https://github.com/iannil/xxf) —
 
 ## Key Features
 
-- **Catch stealth AI & OS computer-use agents** — flags `webdriver` own-property stealth patches, CDP `Runtime.enable`, software WebGL (`SwiftShader`/`llvmpipe`), OS-vs-font contradictions, `<=5ms` programmatic click holds, CDP `insertText`, and white-noise evasion sliders.
-- **Stop blocking real mobile, Safari, and privacy users** — exempts touch/pen taps, MacBook Safari trackpad tap-to-click, Safari/Firefox 1ms clocks, password-manager autofill, and dual-monitor window blur.
-- **Keep device UIDs stable across theme & browser updates** — separates hardware kernels (`screen`, `navigator`, `canvas`, `audio`) from dark-mode toggles, phone rotation, Dock resize, minor UA patches, and random farbling noise.
-- **Zero hardware audio hijack & zero-reflow `<head>` probes** — production mode uses `OfflineAudioContext` + `DynamicsCompressorNode` (no autoplay blocks, no active stream lock) and Canvas `measureText` font probing synchronously inside `<head>`.
-- **Verify headers fail-closed on the server** — pure-TS SHA-256-CTR + 128-bit HMAC-SHA256 + CRC32 tokens with zero-downtime key rotation, cross-scene/challenge binding, Redis replay defense, slider trail recomputation, and tunable `RiskPolicy`.
-- **Zero runtime dependencies, dual ESM/CJS/IIFE** — empty `dependencies` in `package.json`, `18.8 kB` gzipped tree-shaken browser bundle, strict `NodeNext` `.d.ts`/`.d.cts`, and stripped-decoder obfuscated `<script>` builds.
+- **Catch stealth AI & OS computer-use agents** — flags `webdriver` own-property & prototype getter/API hooks, V8/Gecko engine-vs-UA contradictions, CDP `Runtime.enable`, GPU-vs-OS, UA-vs-Client-Hints, bidirectional OS-vs-font & zero-peripheral contradictions, OS single-hop cursor warps, `<=5ms` click holds, zero hover dwell, programmatic zero-wheel scrolls, CDP `insertText` / untrusted plain `Event('input')`, and white-noise evasion sliders.
+- **Stop blocking real mobile, Safari, and desktop reading users** — exempts touch/pen taps, desktop hover-pause-then-click reading pauses, MacBook Safari trackpad tap-to-click, Safari/Firefox 1ms clocks, password-manager autofill, and dual-monitor window blur.
+- **Keep device UIDs stable + stateless drift similarity** — separates hardware kernels (`screen`, `navigator`, `canvas`, `webgl`, `audio`) from dark-mode toggles, phone rotation, browser DPR zoom, Dock resize, minor UA patches, and farbling noise, paired with stateless `compareFingerprints()`.
+- **Production slimming, zero audio hijack & hidden scoring oracle** — production mode uses `OfflineAudioContext` + `DynamicsCompressorNode`, zero-DOM Canvas font probing, omits bulky `dataUrl`/`waveformPreview`, supports `nonBlockingCollectors`, and hides `window.__xxfModule.getSnapshot` by default so agents cannot read live scores.
+- **Fail-closed server verification & HTTP↔JS cross-layer checks** — pure-TS SHA-256-CTR + 128-bit HMAC-SHA256 + CRC32 with 16 KB `maxTokenBytes` CPU DoS guard, `{ k2, k1 }` key rotation, HTTP header vs JS environment verification, independent `ua.am` bitmask reconciliation, `persistedUid` drift surfacing, Redis replay defense, and slider trail recomputation.
+- **Zero runtime dependencies, dedicated `./client` & `./server` edge subpaths** — empty `dependencies` in `package.json`, `21.4 kB` gzipped `./client` (zero decoder) and `12.4 kB` gzipped `./server` (zero DOM, Node 20+ / Cloudflare Workers / Vercel Edge / Bun / Deno ready).
 
 ---
 
@@ -109,7 +118,7 @@ flowchart LR
 ```
 
 - Protocol & collector specification: [docs/superpowers/specs/2026-12-18-xxf-risk-sdk-design.md](./docs/superpowers/specs/2026-12-18-xxf-risk-sdk-design.md)
-- Formal invariant matrix (38 audited invariants): [docs/formal-invariants.md](./docs/formal-invariants.md)
+- Formal invariant matrix (41 audited invariants): [docs/formal-invariants.md](./docs/formal-invariants.md)
 
 ---
 
@@ -118,9 +127,9 @@ flowchart LR
 | Mode | Entry / Artifact | Best for |
 |---|---|---|
 | **Interactive Lab** | `npm run dev` (`http://localhost:5173`) | Inspecting waveforms, noise-bot sliders, reason codes & live `verifyRiskHeaders` |
-| **ESM + TypeScript** | `import { createRiskSDK, verifyRiskHeaders } from 'xxf-risk-sdk'` (`dist/sdk/xxf.es.js`) | Modern frontend apps & ESM Node backends (`18.8 kB` browser gzip) |
-| **CommonJS / Node** | `const { verifyRiskHeaders } = require('xxf-risk-sdk')` (`dist/sdk/xxf.cjs`) | Server-side keyring rotation, context binding & Redis replay defense (`Node >= 20`) |
-| **Drop-in `<script>`** | `dist/obfuscated/xxf.min.js` (`23.7 kB` gzip) | Zero-build CDN deploy with build-time secret injection & stripped decoder |
+| **Browser Subpath** | `import { createRiskSDK } from 'xxf-risk-sdk/client'` (`21.4 kB` gzip) | Frontend apps with physical decoder exclusion |
+| **Server / Edge Subpath** | `import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server'` (`12.4 kB` gzip) | Node 20+, Cloudflare Workers, Vercel Edge, Bun & Deno (zero DOM deps) |
+| **Drop-in `<script>`** | `dist/obfuscated/xxf.min.js` (`26.3 kB` gzip) | Zero-build CDN deploy with build-time secret injection, stripped decoder & hidden scoring oracle |
 
 ---
 
@@ -130,11 +139,11 @@ Self-reported measurements on **2026-12-18** (Node 24 / Apple Silicon & GitHub A
 
 | Metric | Result | Reproducible Command |
 |---|---|---|
-| **Clean full build** (`sdk` + `demo` + `obfuscated`) | `~30 ms` | `npm run build:all -- --clean` |
-| **Bundle size (gzip)** | `18.8 kB` browser ESM · `22.6 kB` full IIFE · `23.7 kB` obfuscated | `npm run build:all` |
-| **Unit, PBT, 500-drag fuzz & invariants** | `14` files / `108` passing (Node 20, 22, 24) | `npm test` |
-| **Adversarial TPR / FPR matrix** | `0.0% FPR` (`0/7` benign) · `100.0% TPR` (`8/8` attacks) | `npm run bench:detection` |
-| **Cross-browser E2E** (desktop + mobile touch) | `21/21` checks on Chromium, Firefox & WebKit (`0` hover false positives) | `npm run e2e:browsers` |
+| **Clean full build** (`sdk` + `client/server` + `demo` + `obfuscated`) | `~38 ms` | `npm run build:all -- --clean` |
+| **Bundle size (gzip)** | `./client` `21.4 kB` · `./server` `12.4 kB` · IIFE `25.6 kB` · obfuscated `26.3 kB` | `npm run build:all` |
+| **Unit, PBT, 500-drag fuzz & invariants** | `14` files / `120` passing (Node 20, 22, 24) | `npm test` |
+| **Adversarial TPR / FPR matrix (incl. real DOM event replays)** | `0.0% FPR` (`0/10` benign) · `100.0% TPR` (`14/14` attacks) | `npm run bench:detection` |
+| **Cross-browser E2E** (CI desktop + mobile touch) | `24` checks across Chromium, Firefox & WebKit (`0` hover false positives) | `npm run e2e:browsers` |
 
 ---
 

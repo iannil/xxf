@@ -3,6 +3,7 @@ import { createSliderSession as buildSliderSession } from '../behavior/slider';
 import * as col from '../collectors';
 import type { AutomationFingerprint } from '../collectors/automation';
 import type { AudioCollectorController } from '../collectors/audio';
+import type { NavigatorFingerprint } from '../collectors/navigator';
 import { DEFAULT_SECRET_KEY, encodeToken } from '../crypto/codec';
 import { hash128, hash64 } from '../crypto/hash';
 import {
@@ -20,6 +21,18 @@ const UID_KEY = '__xxf_uid_v1';
 const initCollectors = () => Object.fromEntries(ALL_COLLECTOR_IDS.map((id) => [id, { id, status: 'pending', hash: '', value: null, durationMs: 0 }])) as Record<CollectorId, CollectorResult>;
 const readUid = () => safe(() => (typeof localStorage !== 'undefined' ? localStorage.getItem(UID_KEY) : null), null);
 const writeUid = (uid: string) => { safe(() => { if (typeof localStorage !== 'undefined' && !localStorage.getItem(UID_KEY)) localStorage.setItem(UID_KEY, uid); }); };
+const classifyBrowser = (ua: string): string =>
+  /Edg\//i.test(ua) ? 'edge'
+    : /OPR\/|Opera/i.test(ua) ? 'opera'
+    : /Firefox\/|FxiOS/i.test(ua) ? 'firefox'
+    : /Chrome\/|Chromium\/|CriOS/i.test(ua) ? 'chrome'
+    : /Safari\//i.test(ua) && !/jsdom/i.test(ua) ? 'safari' : 'other';
+const classifyOs = (text: string): string =>
+  /iPhone|iPad|iPod|iOS/i.test(text) ? 'ios'
+    : /Android/i.test(text) ? 'android'
+    : /Macintosh|Mac OS X|MacIntel|macOS/i.test(text) ? 'macos'
+    : /Windows NT|Win32|Win64|Windows/i.test(text) ? 'windows'
+    : /Linux|X11|Ubuntu|CrOS/i.test(text) ? 'linux' : 'other';
 
 export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
   const isProd = options.profile === 'production';
@@ -28,15 +41,18 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
   }
   const consent = options.consent ?? true;
   const disabled = new Set<CollectorId>(options.disabledCollectors ?? []);
+  const nonBlocking = new Set<CollectorId>(options.nonBlockingCollectors ?? []);
   const appKey = options.appKey ?? 'xxf-demo', secretKey = options.secretKey ?? DEFAULT_SECRET_KEY;
   const keyId = options.keyId;
   const compactTokenReasons = options.compactTokenReasons ?? isProd;
+  const retainDebugArtifacts = options.retainDebugArtifacts ?? !isProd;
+  const exposeSnapshotOnFacade = options.exposeSnapshotOnFacade ?? !isProd;
   const sliderFreshnessMs = options.sliderFreshnessMs;
   const autoMountFacade = options.autoMountFacade ?? true, mountGlobalShortcuts = options.mountGlobalShortcuts ?? true;
   const persistUid = consent && (options.persistUid ?? true), asyncTimeoutMs = options.asyncTimeoutMs ?? 1500;
   const enableCdpProbe = options.enableCdpConsoleProbe ?? !isProd;
   const enableIframeProbe = options.enableIframeProbe ?? false;
-  const audioOpts = { keepStreamAlive: !isProd, ...(options.audio ?? {}) };
+  const audioOpts = { keepStreamAlive: !isProd, includeWaveformPreview: retainDebugArtifacts, ...(options.audio ?? {}) };
 
   let collectors = initCollectors(), audioCtrl: AudioCollectorController | null = null, mountedFacade: XxfModuleFacade | null = null;
   let initialized = false, epoch = 0, lastSlider: SliderReport | null = null, lastSliderAt = 0;
@@ -54,12 +70,17 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     return lastSlider;
   };
 
+  const syncPersistedUid = (uid?: string): string => {
+    const curUid = uid ?? hash128(seedOf(col.STABLE_UID_COLLECTORS));
+    if (persistUid && initialized && !persistedUid && col.STABLE_UID_COLLECTORS.every((id) => collectors[id].status !== 'pending' && collectors[id].status !== 'waiting-gesture')) {
+      writeUid(curUid); persistedUid = readUid() ?? curUid;
+    }
+    return curUid;
+  };
+
   let tracker!: ReturnType<typeof createBehaviorTracker>;
   const buildSnapshot = (): RiskSnapshot => {
-    const uid = hash128(seedOf(col.STABLE_UID_COLLECTORS));
-    if (persistUid && initialized && !persistedUid && col.STABLE_UID_COLLECTORS.every((id) => collectors[id].status !== 'pending' && collectors[id].status !== 'waiting-gesture')) {
-      writeUid(uid); persistedUid = readUid() ?? uid;
-    }
+    const uid = syncPersistedUid();
     const behavior = tracker.getSummary();
     const activeSlider = getActiveSlider();
     return {
@@ -72,16 +93,28 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     };
   };
 
-  const notify = () => { const snap = buildSnapshot(); for (const fn of listeners) safe(() => fn(snap)); };
+  const notify = () => {
+    if (!listeners.size) return;
+    const snap = buildSnapshot();
+    for (const fn of listeners) safe(() => fn(snap));
+  };
   tracker = createBehaviorTracker(() => { if (initialized) notify(); });
 
   const getXxfToken = (scene = 'default', context?: TokenContext): string => {
     const s = buildSnapshot(), av = s.collectors.audio.value as AudioCollectorValue | null, { behavior: b, lastSlider: sl } = s;
+    const nav = s.collectors.navigator.status === 'ok' ? (s.collectors.navigator.value as NavigatorFingerprint | null) : null;
+    const env = nav ? {
+      br: classifyBrowser(nav.userAgent),
+      os: classifyOs(nav.uaPlatform || nav.userAgent || nav.platform),
+      mob: nav.uaMobile ?? /Mobile|Android|iPhone|iPad/i.test(nav.userAgent),
+      lang: (nav.language || '').split('-')[0].toLowerCase()
+    } : undefined;
     return encodeToken('XXF', {
       v: 1, app: appKey, sc: scene, ts: Date.now(), nc: bytesToHex(randomBytes(16)),
       ...(keyId ? { kid: keyId } : {}),
       ...(context?.challenge ? { ch: context.challenge } : {}),
       ...(context?.bind ? { bd: context.bind } : {}),
+      ...(env ? { env } : {}),
       uid: s.uid, au: av?.state ?? s.collectors.audio.status, am: s.automationMask,
       bs: s.verdict.botScore, vl: s.verdict.label,
       br: compactTokenReasons ? s.verdict.codes : s.verdict.reasons,
@@ -92,7 +125,8 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
         dw: b.dwellMs, mv: b.pointerMoves, ck: b.clicks, kp: b.keyPresses, tr: b.trustedRatio,
         pe: b.pointerEntropy, tp: b.teleportCount, na: b.clickWithoutApproachCount,
         cc: b.centerClickRatio, zm: b.zeroMovementRatio, sh: b.shortHoldClickCount,
-        kh: b.keyHoldAvgMs, kc: b.keyIntervalCv, si: b.syntheticInputCount
+        kh: b.keyHoldAvgMs, kc: b.keyIntervalCv, si: b.syntheticInputCount,
+        hd: b.avgHoverDwellMs, ps: b.programmaticScrollCount
       },
       sl: sl ? { ok: sl.completed, ms: sl.durationMs, hs: sl.humanScore, yd: sl.yDeviationStd, ln: sl.linearity, dtCv: sl.dtCv, an: sl.anomalies } : null
     }, secretKey);
@@ -153,22 +187,36 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       const curEpoch = ++epoch;
       collectors = initCollectors(); lastSlider = null; lastSliderAt = 0; persistedUid = persistUid ? readUid() : null; initialized = true;
       tracker.reset(); tracker.start();
-      if (autoMountFacade) mountedFacade = installGlobalFacade(sdk, mountGlobalShortcuts);
+      if (autoMountFacade) mountedFacade = installGlobalFacade(sdk, mountGlobalShortcuts, exposeSnapshotOnFacade);
 
-      const onDone = (res: CollectorResult) => { if (curEpoch === epoch && initialized) { collectors[res.id] = res; notify(); } };
+      const onDone = (res: CollectorResult) => {
+        if (curEpoch === epoch && initialized) {
+          collectors[res.id] = res;
+          syncPersistedUid();
+          notify();
+        }
+      };
       const skip = (id: CollectorId, err: string) => Promise.resolve({ id, status: 'unsupported' as const, hash: '', value: null, durationMs: 0, error: err }).then(onDone);
       const specs: Array<[CollectorId, () => Promise<CollectorExecutionOutput<unknown>> | CollectorExecutionOutput<unknown>]> = [
-        ['navigator', col.collectNavigator], ['screen', col.collectScreen], ['canvas', col.collectCanvas], ['webgl', col.collectWebGL],
+        ['navigator', col.collectNavigator], ['screen', col.collectScreen], ['canvas', () => col.collectCanvas(retainDebugArtifacts)], ['webgl', col.collectWebGL],
         ['fonts', col.collectFonts], ['plugins', col.collectPlugins], ['mediaCodecs', col.collectMediaCodecs],
-        ['automation', () => col.collectAutomation(enableCdpProbe, enableIframeProbe)], ['webrtc', () => col.collectWebRTC(options.webrtc?.iceServers)], ['mediaDevices', col.collectMediaDevices]
+        ['automation', () => col.collectAutomation(enableCdpProbe, enableIframeProbe)], ['webrtc', () => col.collectWebRTC(options.webrtc?.iceServers, options.webrtc?.timeoutMs)], ['mediaDevices', col.collectMediaDevices]
       ];
-      const tasks = specs.map(([id, fn]) =>
-        !consent ? skip(id, 'Consent required') : disabled.has(id) ? skip(id, 'Disabled by configuration') : runCollector(id, fn, asyncTimeoutMs).then(onDone)
-      );
-      if (!consent) { audioCtrl = null; tasks.push(skip('audio', 'Consent required')); }
-      else if (disabled.has('audio')) { audioCtrl = null; tasks.push(skip('audio', 'Disabled by configuration')); }
-      else { audioCtrl = col.createRealtimeAudioCollector(audioOpts, onDone); tasks.push(audioCtrl.start().then(() => undefined)); }
-      readyPromise = Promise.all(tasks).then(buildSnapshot);
+      const blockingTasks: Array<Promise<unknown>> = [];
+      const trackTask = (id: CollectorId, p: Promise<unknown>) => {
+        void p.catch(() => {});
+        if (!nonBlocking.has(id)) blockingTasks.push(p);
+      };
+      for (const [id, fn] of specs) {
+        trackTask(
+          id,
+          !consent ? skip(id, 'Consent required') : disabled.has(id) ? skip(id, 'Disabled by configuration') : runCollector(id, fn, asyncTimeoutMs).then(onDone)
+        );
+      }
+      if (!consent) { audioCtrl = null; trackTask('audio', skip('audio', 'Consent required')); }
+      else if (disabled.has('audio')) { audioCtrl = null; trackTask('audio', skip('audio', 'Disabled by configuration')); }
+      else { audioCtrl = col.createRealtimeAudioCollector(audioOpts, onDone); trackTask('audio', audioCtrl.start().then(() => undefined)); }
+      readyPromise = Promise.all(blockingTasks).then(buildSnapshot);
       return sdk;
     },
 

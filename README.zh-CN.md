@@ -7,10 +7,11 @@
 [![CI](https://github.com/iannil/xxf/actions/workflows/ci.yml/badge.svg)](https://github.com/iannil/xxf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/iannil/xxf?style=flat-square)](https://github.com/iannil/xxf/stargazers)
-[![Version: v1.1.0](https://img.shields.io/badge/version-v1.1.0-3178c6?style=flat-square)](./package.json)
+[![Version: v1.2.0](https://img.shields.io/badge/version-v1.2.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
-[![Browser Gzip: 18.8 kB](https://img.shields.io/badge/browser%20gzip-18.8%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
-[![Tests: 108 Passing](https://img.shields.io/badge/tests-108%20passing-22c55e?style=flat-square)](#实测基准与验证门禁)
+[![Client Gzip: 21.4 kB](https://img.shields.io/badge/client%20gzip-21.4%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
+[![Server Gzip: 12.4 kB](https://img.shields.io/badge/server%20gzip-12.4%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
+[![Tests: 120 Passing](https://img.shields.io/badge/tests-120%20passing-22c55e?style=flat-square)](#实测基准与验证门禁)
 
 ![小旋风 XXF v1.1 风控实验室识别加噪滑块脚本并完成联合验签](./assets/demo-preview-zh.png)
 
@@ -32,17 +33,18 @@ npm run dev
 # → 打开 http://localhost:5173（实时查看 11 项探针、加噪滑块对抗与联合验签）
 ```
 
-### 2. 在浏览器与 Node.js 中集成（TypeScript / ESM / CJS）
+### 2. 在浏览器与 Node.js / Edge 中集成（独立 `./client` 与 `./server` 子路径）
 
 ```ts
-import { createRiskSDK, verifyRiskHeaders } from 'xxf-risk-sdk'; // 或 require('xxf-risk-sdk')
+// 浏览器端（零解码器物理隔离，21.4 kB gzip）
+import { createRiskSDK } from 'xxf-risk-sdk/client';
 
-// 浏览器端：production 模式启用 OfflineAudioContext、紧凑原因码与显式 secretKey
 const sdk = createRiskSDK({
   appKey: 'my-web-app',
-  profile: 'production',
+  profile: 'production',          // 自动启用 OfflineAudioContext、生产大对象瘦身、隐藏全局评分预言机
   secretKey: import.meta.env.VITE_XXF_TOKEN_KEY,
   keyId: 'k2026',
+  nonBlockingCollectors: ['webrtc'], // 慢探针不阻塞 ready()
   consent: true
 }).init();
 
@@ -53,17 +55,24 @@ await fetch('/api/checkout', sdk.attachHeaders(
   { challenge: serverNonce, bind: 'POST:/api/checkout' }
 ));
 
-// 服务端（Node.js）：零停机多密钥轮换 + 防跨场景重放 + 滑块轨迹独立复算
+// 服务端 / Edge（Node >= 20 / Cloudflare Workers / Vercel Edge / Bun / Deno，12.4 kB gzip）
+import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server';
+
 const res = await verifyRiskHeaders(
-  req.headers,
+  req.headers, // 自动做 HTTP User-Agent / Sec-CH-UA-* 与 JS 环境跨层一致性校验
   { k2026: process.env.XXF_KEY_CURRENT!, k2025: process.env.XXF_KEY_PREVIOUS! },
   {
     expectedAppKey: 'my-web-app', expectedScene: 'checkout', expectedChallenge: serverNonce,
     expectedBind: 'POST:/api/checkout', requireUid: true, requireBehavior: true, maxAgeMs: 60_000,
+    requiredCollectors: ['automation', 'webgl'],
     consumeNonce: async (nc, ttlMs) => Boolean(await redis.set(`xxf:nc:${nc}`, '1', 'PX', ttlMs ?? 60_000, 'NX'))
   }
 );
-// → { valid: true, uid, keyId: 'k2026', verdict: { label, botScore, codes }, serverSliderReport }
+// → { valid: true, uid, persistedUid, uidDrifted, keyId: 'k2026', httpConsistency, verdict, serverSliderReport }
+
+// 无状态设备指纹相似度比对（抗外接屏/缩放单探针漂移）
+const drift = compareFingerprints(prevFp, res.tokens.ua!.payload!.fp);
+// → { similarity: 0.92, matched: [...], changed: ['screen'], sameDeviceLikelihood: 'high' }
 ```
 
 ### 3. 单文件 `<script>` 直出（支持构建期密钥注入与严格 CSP）
@@ -87,12 +96,12 @@ npm run verify:obfuscated
 
 ## 核心特性
 
-- **不仅抓 Selenium，更抓隐身 AI 与 OS 级代理** — 检出 `webdriver` 自有属性覆盖、CDP `Runtime.enable`、`SwiftShader`/`llvmpipe` 软件 WebGL、OS 与字体矛盾、`<=5ms` 机械短按、CDP `insertText` 以及匀速 X + 高频反转 Y 白噪声滑块。
-- **不误杀移动端、Safari 与隐私浏览器真人** — 豁免触控/手写笔、MacBook Safari 触控板轻点、Safari/Firefox 1ms 粗时钟、密码管理器自动填充以及多屏窗口失焦。
-- **设备 UID 跨主题、旋转与升级抗漂移** — `screen` / `navigator` / `canvas` / `audio` 的稳定硬件核与深色模式、横竖屏、Dock 缩放、浏览器小版本升级及随机噪点（Farbling）解耦。
-- **生产零音频占流与 `<head>` 零重排字体探测** — 生产模式采用 `OfflineAudioContext` + `DynamicsCompressorNode`（无自动播放拦截、无硬件占流）与 Canvas `measureText` 零 DOM 侵入测宽。
-- **服务端 Fail-Closed 联合验签与动态调权** — 纯 TS SHA-256-CTR + 128-bit HMAC-SHA256 + CRC32，支持 `{ k2, k1 }` 密钥轮换、跨场景/Challenge 绑定、Redis 防重放、滑块轨迹复算及可调 `RiskPolicy`。
-- **零运行时依赖，ESM / CJS / IIFE 全格式交付** — `package.json` 零 runtime `dependencies`，浏览器侧 tree-shaking 后仅 `18.8 kB`（gzip），附带严格 `NodeNext` `.d.ts`/`.d.cts` 与剥离解码器的混淆单文件。
+- **不仅抓 Selenium，更抓隐身 AI 与 OS 级代理** — 检出 `webdriver` 自有属性与原型链 getter/API Hook、V8/Gecko 引擎与 UA 矛盾、CDP `Runtime.enable`、GPU↔OS / UA↔Client-Hints / 双向 OS↔字体 / 无外设组合矛盾、OS 级单跳瞬移、`<=5ms` 机械短按、零悬停瞬点、无滚轮程序化滚动、CDP `insertText` / 非受信任 `Event('input')` 填表，以及匀速 X + 高频反转 Y 白噪声滑块。
+- **不误杀移动端、Safari 与桌面阅读停顿真人** — 豁免触控/手写笔、桌面端「悬停按钮阅读停顿后点击」、MacBook Safari 触控板轻点、Safari/Firefox 1ms 粗时钟、密码管理器自动填充以及多屏窗口失焦。
+- **设备 UID 抗漂移 + 无状态指纹相似度比对** — `screen` / `navigator` / `canvas` / `webgl` / `audio` 稳定硬件核与深色模式、横竖屏、浏览器 DPR 缩放、Dock 调整、浏览器小版本升级及随机噪点（Farbling）解耦，并提供无状态 `compareFingerprints` 识别外接屏等局部变动。
+- **生产零音频占流、大对象瘦身与评分预言机隐藏** — 生产模式采用 `OfflineAudioContext` + `DynamicsCompressorNode`、零 DOM 侵入 Canvas 字体测宽、省略大体积 `dataUrl`/`waveformPreview`、支持 `nonBlockingCollectors` 加速 `ready()`，并默认隐藏 `window.__xxfModule.getSnapshot` 防止代理读取实时评分调参。
+- **服务端 Fail-Closed 联合验签与 HTTP↔JS 跨层校验** — 纯 TS SHA-256-CTR + 128-bit HMAC-SHA256 + CRC32，内置 16 KB `maxTokenBytes` 防 CPU DoS、`{ k2, k1 }` 密钥轮换、HTTP 头与 JS 环境跨层比对、`ua.am` 独立还原、`persistedUid` 漂移检测、Redis 防重放与滑块轨迹复算。
+- **零运行时依赖，支持 `./client` 与 `./server` 边缘部署** — `package.json` 零 runtime `dependencies`，`xxf-risk-sdk/client`（`21.4 kB` gzip）物理隔离解码器，`xxf-risk-sdk/server`（`12.4 kB` gzip）零 DOM 依赖原生运行于 Node 20+、Cloudflare Workers、Vercel Edge、Bun 与 Deno。
 
 ---
 
@@ -109,7 +118,7 @@ flowchart LR
 ```
 
 - 协议与采集器规范：[docs/superpowers/specs/2026-12-18-xxf-risk-sdk-design.md](./docs/superpowers/specs/2026-12-18-xxf-risk-sdk-design.md)
-- 形式化不变量证明矩阵（38 项不变量）：[docs/formal-invariants.md](./docs/formal-invariants.md)
+- 形式化不变量证明矩阵（41 项不变量）：[docs/formal-invariants.md](./docs/formal-invariants.md)
 
 ---
 
@@ -118,9 +127,9 @@ flowchart LR
 | 方式 | 入口 / 产物 | 适用场景 |
 |---|---|---|
 | **交互式实验室** | `npm run dev`（`http://localhost:5173`） | 实时调试波形、加噪滑块对抗、原因码与在线 `verifyRiskHeaders` |
-| **ESM + TypeScript** | `import { createRiskSDK, verifyRiskHeaders } from 'xxf-risk-sdk'`（`dist/sdk/xxf.es.js`） | 现代前端工程与 ESM Node 服务端（浏览器侧 `18.8 kB` gzip） |
-| **CommonJS / Node** | `const { verifyRiskHeaders } = require('xxf-risk-sdk')`（`dist/sdk/xxf.cjs`） | 服务端多密钥轮换、上下文绑定与 Redis 防重放（`Node >= 20`） |
-| **单文件 `<script>`** | `dist/obfuscated/xxf.min.js`（`23.7 kB` gzip） | 免构建 CDN 直插（支持构建期密钥注入、解码器剥离、兼容严格 CSP） |
+| **浏览器独立包** | `import { createRiskSDK } from 'xxf-risk-sdk/client'`（`21.4 kB` gzip） | 现代前端工程（物理剥离解码器，零验证逻辑泄漏） |
+| **服务端 / Edge 独立包** | `import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server'`（`12.4 kB` gzip） | Node 20+、Cloudflare Workers、Vercel Edge、Bun、Deno（零 DOM 依赖） |
+| **单文件 `<script>`** | `dist/obfuscated/xxf.min.js`（`26.3 kB` gzip） | 免构建 CDN 直插（构建期密钥注入、解码器剥离、隐藏评分预言机、严格 CSP） |
 
 ---
 
@@ -130,11 +139,11 @@ flowchart LR
 
 | 指标 | 实测结果 | 复现命令 |
 |---|---|---|
-| **全量冷构建耗时**（`sdk` + `demo` + `obfuscated`） | `~30 ms` | `npm run build:all -- --clean` |
-| **产物体积（gzip）** | 浏览器按需 `18.8 kB` · 全量 IIFE `22.6 kB` · 混淆包 `23.7 kB` | `npm run build:all` |
-| **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `14` 文件 / `108` 用例全通过（Node 20 / 22 / 24） | `npm test` |
-| **红蓝对抗 TPR / FPR 矩阵** | `0.0% FPR`（`0/7` 真人）· `100.0% TPR`（`8/8` 攻击） | `npm run bench:detection` |
-| **跨内核真机 E2E**（桌面 + 移动端触控） | Chromium / Firefox / WebKit 均 `21/21` 通过（触控误罚 `0`） | `npm run e2e:browsers` |
+| **全量冷构建耗时**（`sdk` + `client/server` + `demo` + `obfuscated`） | `~38 ms` | `npm run build:all -- --clean` |
+| **产物体积（gzip）** | `./client` `21.4 kB` · `./server` `12.4 kB` · 全量 IIFE `25.6 kB` · 混淆包 `26.3 kB` | `npm run build:all` |
+| **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `14` 文件 / `120` 用例全通过（Node 20 / 22 / 24） | `npm test` |
+| **红蓝对抗 TPR / FPR 矩阵（含真实 DOM 事件流回放）** | `0.0% FPR`（`0/10` 真人）· `100.0% TPR`（`14/14` 攻击） | `npm run bench:detection` |
+| **跨内核真机 E2E**（CI 桌面 + 移动端触控） | Chromium / Firefox / WebKit 均 `24` 项校验（触控误罚 `0`） | `npm run e2e:browsers` |
 
 ---
 

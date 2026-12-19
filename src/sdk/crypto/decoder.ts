@@ -1,9 +1,9 @@
 import { reconstructSliderFromCompactTrail } from '../behavior/slider';
-import { evaluateRisk, evaluateRiskFromCodes, isRiskReasonCode } from '../core/risk';
+import { automationMaskToCodes, evaluateRisk, evaluateRiskFromCodes, isRiskReasonCode } from '../core/risk';
 import { bytesToHex, errMsg, readU32BE, timingSafeEqual, toHex8 } from '../core/utils';
 import type {
-  BhTokenPayload, DecodeTokenAsyncOptions, DecodeTokenOptions, DecodedToken,
-  RiskHeaderInput, RiskReasonCode, SecretKeyInput, SliderReport, TokenKind, UidTokenPayload,
+  BhTokenPayload, ClientEnvClaim, DecodeTokenAsyncOptions, DecodeTokenOptions, DecodedToken,
+  HttpConsistencyReport, RiskHeaderInput, RiskReasonCode, SecretKeyInput, SliderReport, TokenKind, UidTokenPayload,
   VerifiedRiskHeaders, VerifyRiskHeadersOptions, XxfTokenPayload
 } from '../types';
 import {
@@ -12,6 +12,7 @@ import {
 } from './codec';
 import { crc32 } from './hash';
 
+export const DEFAULT_MAX_TOKEN_BYTES = 16_384;
 const PREFIXES = Object.entries(KIND_TO_PREFIX) as Array<[TokenKind, string]>;
 type VerifiedBase<T> =
   | { ok: false; result: DecodedToken<T> }
@@ -42,11 +43,13 @@ function verifyBase<T>(
   secretKey: SecretKeyInput,
   options: Pick<
     DecodeTokenOptions,
-    'maxAgeMs' | 'nowMs' | 'clockSkewMs' | 'expectedKind' | 'expectedScene' | 'expectedAppKey' | 'expectedChallenge' | 'expectedBind'
+    'maxAgeMs' | 'nowMs' | 'clockSkewMs' | 'maxTokenBytes' | 'expectedKind' | 'expectedScene' | 'expectedAppKey' | 'expectedChallenge' | 'expectedBind'
   >
 ): VerifiedBase<T> {
   const err = (error: string, extra: Partial<DecodedToken<T>> = {}): VerifiedBase<T> => ({ ok: false, result: { valid: false, ...extra, error } });
   if (typeof token !== 'string' || !token.trim()) return err('Empty or non-string token');
+  const maxBytes = typeof options.maxTokenBytes === 'number' && options.maxTokenBytes > 0 ? options.maxTokenBytes : DEFAULT_MAX_TOKEN_BYTES;
+  if (token.length > maxBytes) return err(`Token exceeds maximum allowed size (${maxBytes} bytes)`);
   const trimmed = token.trim(), matched = PREFIXES.find(([, p]) => trimmed.startsWith(p));
   if (!matched) return err('Unsupported token prefix (expected XXF1!, UID1., or BH1!)');
   const [kind, prefix] = matched;
@@ -183,6 +186,55 @@ function readHeader(headers: RiskHeaderInput, name: string): { value?: string; d
   return { value: found };
 }
 
+function parseHttpBrowser(ua: string): string {
+  if (/Edg\//i.test(ua)) return 'edge';
+  if (/OPR\/|Opera/i.test(ua)) return 'opera';
+  if (/Firefox\/|FxiOS/i.test(ua)) return 'firefox';
+  if (/Chrome\/|Chromium\/|CriOS/i.test(ua)) return 'chrome';
+  if (/Safari\//i.test(ua) && !/jsdom/i.test(ua)) return 'safari';
+  return 'other';
+}
+
+function parseHttpOs(text: string): string {
+  const clean = text.replace(/^["']|["']$/g, '').trim();
+  if (/iPhone|iPad|iPod|iOS/i.test(clean)) return 'ios';
+  if (/Android/i.test(clean)) return 'android';
+  if (/Macintosh|Mac OS X|macOS/i.test(clean)) return 'macos';
+  if (/Windows/i.test(clean)) return 'windows';
+  if (/Linux|X11|Ubuntu|Chrome\s*OS|CrOS/i.test(clean)) return 'linux';
+  return 'other';
+}
+
+function verifyHttpConsistency(headers: RiskHeaderInput, env?: ClientEnvClaim): HttpConsistencyReport {
+  if (!env) return { checked: false, mismatch: false, details: [] };
+  const httpUa = readHeader(headers, 'user-agent').value;
+  const chPlatform = readHeader(headers, 'sec-ch-ua-platform').value;
+  const chMobile = readHeader(headers, 'sec-ch-ua-mobile').value;
+  if (!httpUa && !chPlatform && !chMobile) return { checked: false, mismatch: false, details: [] };
+
+  const details: string[] = [];
+  if (httpUa) {
+    if (/HeadlessChrome|PhantomJS|Playwright|Puppeteer|curl\/|python-requests|Go-http-client|node-fetch|undici|axios\//i.test(httpUa) && env.br !== 'other') {
+      details.push('http-headless-or-cli-ua');
+    }
+    const hBr = parseHttpBrowser(httpUa);
+    if (hBr !== 'other' && env.br !== 'other' && hBr !== env.br) details.push(`http-browser:${hBr}!=${env.br}`);
+    const hOs = parseHttpOs(httpUa);
+    if (hOs !== 'other' && env.os !== 'other' && hOs !== env.os && !(hOs === 'macos' && env.os === 'ios')) {
+      details.push(`http-ua-os:${hOs}!=${env.os}`);
+    }
+  }
+  if (chPlatform) {
+    const chOs = parseHttpOs(chPlatform);
+    if (chOs !== 'other' && env.os !== 'other' && chOs !== env.os) details.push(`http-ch-platform:${chOs}!=${env.os}`);
+  }
+  if (chMobile === '?1' || chMobile === '?0') {
+    const mob = chMobile === '?1';
+    if (mob !== env.mob) details.push(`http-ch-mobile:${mob}!=${env.mob}`);
+  }
+  return { checked: true, mismatch: details.length > 0, details };
+}
+
 function extractCodesFromUa(payload: XxfTokenPayload): RiskReasonCode[] {
   const raw = Array.isArray(payload.bc) ? payload.bc : Array.isArray(payload.br) ? payload.br : [];
   return raw.filter((c): c is RiskReasonCode => typeof c === 'string' && isRiskReasonCode(c));
@@ -219,11 +271,18 @@ export async function verifyRiskHeaders(
   const ua = uaDec.payload;
 
   // Verify xxf-uid if present or required
+  let persistedUid: string | null | undefined;
+  let uidDrifted: boolean | undefined;
   if (uidHdr.value) {
-    const uidDec = await decodeTokenAsync<UidTokenPayload>(uidHdr.value, secretKey, { expectedKind: 'UID' });
+    const uidDec = await decodeTokenAsync<UidTokenPayload>(uidHdr.value, secretKey, {
+      expectedKind: 'UID',
+      maxTokenBytes: options.maxTokenBytes
+    });
     tokens.uid = uidDec;
     if (!uidDec.valid || !uidDec.payload) return fail(uidDec.error ?? 'Invalid xxf-uid token');
     if (uidDec.payload.uid !== ua.uid) return fail('Cross-header UID mismatch between xxf-ua and xxf-uid');
+    persistedUid = uidDec.payload.persistedUid ?? null;
+    uidDrifted = Boolean(persistedUid && persistedUid !== ua.uid);
   } else if (options.requireUid) {
     return fail('Missing required xxf-uid header');
   }
@@ -282,8 +341,17 @@ export async function verifyRiskHeaders(
     return fail('Missing required xxf-bh header');
   }
 
-  // Server-side policy evaluation (never blindly trusts client vl label when policy or bh is available)
-  const uaCodes = extractCodesFromUa(ua);
+  // Server-side cross-layer checks, bitmask reconciliation & policy evaluation
+  const httpConsistency = options.verifyHttpHeaders !== false ? verifyHttpConsistency(headers, ua.env) : { checked: false, mismatch: false, details: [] };
+  const serverExtraCodes: RiskReasonCode[] = [];
+  if (httpConsistency.mismatch) serverExtraCodes.push('xcol.http_ua_mismatch');
+  if (uidDrifted) serverExtraCodes.push('xcol.uid_drifted');
+  if (options.requiredCollectors?.length) {
+    const missingReq = options.requiredCollectors.some((id) => ua.st?.[id] !== 'ok');
+    if (missingReq) serverExtraCodes.push('xcol.core_collector_missing');
+  }
+
+  const uaCodes = Array.from(new Set([...extractCodesFromUa(ua), ...automationMaskToCodes(ua.am), ...serverExtraCodes]));
   const uaTeleportCount = typeof ua.bh?.tp === 'number' ? ua.bh.tp : undefined;
   let verdict = uaCodes.length
     ? evaluateRiskFromCodes(uaCodes, options.policy, null, { teleportCount: uaTeleportCount })
@@ -312,10 +380,13 @@ export async function verifyRiskHeaders(
   return {
     valid: true,
     uid: ua.uid,
+    ...(persistedUid !== undefined ? { persistedUid } : {}),
+    ...(uidDrifted !== undefined ? { uidDrifted } : {}),
     scene: ua.sc,
     appKey: ua.app,
     ...(uaDec.keyId ? { keyId: uaDec.keyId } : {}),
     verdict,
+    httpConsistency,
     serverSliderReport,
     tokens
   };

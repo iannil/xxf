@@ -23,13 +23,29 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
     // Run clean build of all targets
     execFileSync(process.execPath, [resolve(ROOT, 'scripts/build.mjs'), 'all', '--clean'], { cwd: ROOT });
 
-    // 1. SDK artifacts, CJS, sourcemaps & declaration parity
+    // 1. SDK artifacts, subpath client/server bundles, CJS, sourcemaps & declaration parity
     expect(existsSync(resolve(ROOT, 'dist/sdk/xxf.es.js'))).toBe(true);
     expect(existsSync(resolve(ROOT, 'dist/sdk/xxf.es.js.map'))).toBe(true);
     expect(existsSync(resolve(ROOT, 'dist/sdk/xxf.cjs'))).toBe(true);
     expect(existsSync(resolve(ROOT, 'dist/sdk/xxf.cjs.map'))).toBe(true);
     expect(existsSync(resolve(ROOT, 'dist/sdk/xxf.iife.js'))).toBe(true);
     expect(existsSync(resolve(ROOT, 'dist/sdk/xxf.iife.js.map'))).toBe(true);
+    expect(existsSync(resolve(ROOT, 'dist/sdk/xxf-client.es.js'))).toBe(true);
+    expect(existsSync(resolve(ROOT, 'dist/sdk/xxf-client.cjs'))).toBe(true);
+    expect(existsSync(resolve(ROOT, 'dist/sdk/xxf-server.es.js'))).toBe(true);
+    expect(existsSync(resolve(ROOT, 'dist/sdk/xxf-server.cjs'))).toBe(true);
+    expect(existsSync(resolve(ROOT, 'dist/sdk/client.d.cts'))).toBe(true);
+    expect(existsSync(resolve(ROOT, 'dist/sdk/server.d.cts'))).toBe(true);
+
+    // Physical bundle isolation: client bundle strips decoder; server bundle strips DOM/browser collectors
+    const clientCode = readFileSync(resolve(ROOT, 'dist/sdk/xxf-client.es.js'), 'utf8');
+    for (const forbid of ['Unsupported token prefix', 'verifyRiskHeaders', 'decodeTokenAsync']) {
+      expect(clientCode.includes(forbid)).toBe(false);
+    }
+    const serverCode = readFileSync(resolve(ROOT, 'dist/sdk/xxf-server.es.js'), 'utf8');
+    for (const forbid of ['OfflineAudioContext', 'RTCPeerConnection', 'WEBGL_debug_renderer_info', 'createOscillator']) {
+      expect(serverCode.includes(forbid)).toBe(false);
+    }
 
     const srcSdkTs = walk(resolve(ROOT, 'src/sdk'))
       .filter((f) => f.endsWith('.ts') && !f.endsWith('dist-entry.ts'))
@@ -43,36 +59,53 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
     const dtsFullPaths = distSdkDts.map((r) => resolve(ROOT, 'dist/sdk', r));
     expect(existsSync(resolve(ROOT, 'dist/sdk/index.d.cts'))).toBe(true);
     execFileSync(
-      resolve(ROOT, 'node_modules/.bin/tsc'),
-      ['--noEmit', '--strict', '--target', 'ES2020', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--lib', 'ES2020,DOM,DOM.Iterable', ...dtsFullPaths, resolve(ROOT, 'dist/sdk/index.d.cts')],
+      process.execPath,
+      [
+        resolve(ROOT, 'node_modules/typescript/bin/tsc'),
+        '--noEmit', '--strict', '--target', 'ES2020', '--module', 'NodeNext', '--moduleResolution', 'NodeNext',
+        '--lib', 'ES2020,DOM,DOM.Iterable', ...dtsFullPaths,
+        resolve(ROOT, 'dist/sdk/index.d.cts'),
+        resolve(ROOT, 'dist/sdk/client.d.cts'),
+        resolve(ROOT, 'dist/sdk/server.d.cts')
+      ],
       { cwd: ROOT, stdio: 'pipe' }
     );
 
-    // Verify real TypeScript NodeNext consumers (both ESM .mts AND CJS .cts) get strict non-any types
+    // Verify real TypeScript NodeNext consumers (both ESM .mts AND CJS .cts) across root, ./client, and ./server
     const tmpConsumer = resolve(ROOT, '.xxf-cache/ts-nodenext-check');
     rmSync(tmpConsumer, { recursive: true, force: true });
     mkdirSync(resolve(tmpConsumer, 'node_modules'), { recursive: true });
     symlinkSync(ROOT, resolve(tmpConsumer, 'node_modules/xxf-risk-sdk'));
     writeFileSync(
       resolve(tmpConsumer, 'consumer.mts'),
-      `import { createRiskSDK, decodeToken, decodeTokenAsync, verifyRiskHeaders, evaluateRisk, type DecodedToken, type VerifiedRiskHeaders, type RiskPolicy } from 'xxf-risk-sdk';\n` +
+      `import { createRiskSDK, decodeToken, decodeTokenAsync, verifyRiskHeaders, evaluateRisk, compareFingerprints, type DecodedToken, type VerifiedRiskHeaders, type RiskPolicy, type FingerprintComparison } from 'xxf-risk-sdk';\n` +
+      `import { createRiskSDK as createClientSdk } from 'xxf-risk-sdk/client';\n` +
+      `import { verifyRiskHeaders as verifyServerHeaders, compareFingerprints as compareServerFp, automationMaskToCodes } from 'xxf-risk-sdk/server';\n` +
       `const p: Promise<DecodedToken> = decodeTokenAsync('XXF1!abc', ['k2', 'k1'], { expectedScene: 'login', consumeNonce: async () => true });\n` +
       `const pol: RiskPolicy = { botThreshold: 45, weights: { 'xcol.software_webgl': 25 } };\n` +
       `const v: Promise<VerifiedRiskHeaders> = verifyRiskHeaders({ 'xxf-ua': 'XXF1!abc' }, { k1: 'k1' }, { policy: pol });\n` +
+      `const vs: Promise<VerifiedRiskHeaders> = verifyServerHeaders({ 'xxf-ua': 'XXF1!abc' }, 'k1');\n` +
+      `const cmp: FingerprintComparison = compareFingerprints({}, {});\n` +
+      `const cmp2: FingerprintComparison = compareServerFp({}, {});\n` +
       `const ev = evaluateRisk({ behavior: { clicks: 0 } }, pol);\n` +
+      `const codes = automationMaskToCodes(1);\n` +
       `// @ts-expect-error verify createRiskSDK is strictly typed (not any)\n` +
       `const bad: number = createRiskSDK;\n` +
-      `export { p, v, ev, bad, decodeToken };\n`
+      `export { p, v, vs, ev, cmp, cmp2, codes, bad, decodeToken, createClientSdk };\n`
     );
     writeFileSync(
       resolve(tmpConsumer, 'consumer.cts'),
       `import { createRiskSDK, decodeToken, decodeTokenAsync, verifyRiskHeaders, evaluateRisk, type DecodedToken, type VerifiedRiskHeaders } from 'xxf-risk-sdk';\n` +
+      `import { createRiskSDK as createClientSdk } from 'xxf-risk-sdk/client';\n` +
+      `import { verifyRiskHeaders as verifyServerHeaders, compareFingerprints } from 'xxf-risk-sdk/server';\n` +
       `const p: Promise<DecodedToken> = decodeTokenAsync('XXF1!abc', 'k', { consumeNonce: async () => true });\n` +
       `const v: Promise<VerifiedRiskHeaders> = verifyRiskHeaders({ 'xxf-ua': 'XXF1!abc' }, 'k');\n` +
+      `const vs: Promise<VerifiedRiskHeaders> = verifyServerHeaders({ 'xxf-ua': 'XXF1!abc' }, 'k');\n` +
       `const ev = evaluateRisk({});\n` +
+      `const cmp = compareFingerprints({}, {});\n` +
       `// @ts-expect-error verify CJS types are strictly typed (not any)\n` +
       `const bad: number = createRiskSDK;\n` +
-      `export { p, v, ev, bad, decodeToken };\n`
+      `export { p, v, vs, ev, cmp, bad, decodeToken, createClientSdk };\n`
     );
     writeFileSync(
       resolve(tmpConsumer, 'tsconfig.json'),
@@ -82,7 +115,7 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
       })
     );
     try {
-      execFileSync(resolve(ROOT, 'node_modules/.bin/tsc'), ['-p', resolve(tmpConsumer, 'tsconfig.json')], { cwd: ROOT, stdio: 'pipe' });
+      execFileSync(process.execPath, [resolve(ROOT, 'node_modules/typescript/bin/tsc'), '-p', resolve(tmpConsumer, 'tsconfig.json')], { cwd: ROOT, stdio: 'pipe' });
     } finally {
       rmSync(tmpConsumer, { recursive: true, force: true });
     }
@@ -91,9 +124,10 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
     const esMod = (await import(pathToFileURL(resolve(ROOT, 'dist/sdk/xxf.es.js')).href)) as Record<string, unknown>;
     for (const sym of [
       'createRiskSDK', 'installGlobalFacade', 'uninstallGlobalFacade',
-      'evaluateRisk', 'evaluateRiskFromCodes', 'DEFAULT_RISK_POLICY', 'DEFAULT_RISK_WEIGHTS',
+      'compareFingerprints', 'DEFAULT_FINGERPRINT_WEIGHTS',
+      'evaluateRisk', 'evaluateRiskFromCodes', 'automationMaskToCodes', 'DEFAULT_RISK_POLICY', 'DEFAULT_RISK_WEIGHTS',
       'REASON_CODE_LABELS', 'formatRiskReason', 'isRiskReasonCode',
-      'decodeToken', 'decodeTokenAsync', 'verifyRiskHeaders',
+      'decodeToken', 'decodeTokenAsync', 'verifyRiskHeaders', 'DEFAULT_MAX_TOKEN_BYTES',
       'encodeToken', 'DEFAULT_SECRET_KEY', 'hash64', 'hash128', 'crc32', 'fnv1a32',
       'murmur3_32', 'sha256', 'hmacSha256', 'analyzeSliderTrajectory', 'reconstructSliderFromCompactTrail',
       'ALL_COLLECTOR_IDS', 'SDK_VERSION'
@@ -139,6 +173,7 @@ describe('Fast Build Pipeline — Output Equivalence & Cache Invalidation', () =
       'WEBGL_debug_renderer_info', 'cdc_', 'Automation globals', 'CDP-like pointermove',
       'Slider trajectory synthetic', 'Uniform slider timing',
       '.webdriver', '.OfflineAudioContext', '.movementX', '.getBoundingClientRect',
+      '.prototypeHooked', '.captureStackTrace', '.getCoalescedEvents',
       'decodeURIComponent(escape(', 'eval(', 'new Function'
     ]) {
       expect(obfCode.includes(secretLit)).toBe(false);

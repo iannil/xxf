@@ -276,4 +276,121 @@ describe('behavior/tracker', () => {
       rmSpy.mockRestore();
     }
   });
+
+  it('does not falsely penalize desktop users who hover a button, pause >350ms to read, then click it', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const btn = document.createElement('button');
+    btn.getBoundingClientRect = () =>
+      ({ left: 100, top: 100, width: 120, height: 40, right: 220, bottom: 140, x: 100, y: 100, toJSON: () => ({}) }) as DOMRect;
+    document.body.appendChild(btn);
+
+    const tracker = createBehaviorTracker();
+    tracker.start();
+
+    // User smoothly moves onto button at (142, 118)
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(20);
+      const ev = new MouseEvent('pointermove', { bubbles: true, clientX: 118 + i * 6, clientY: 118 });
+      Object.defineProperty(ev, 'movementX', { value: 6 });
+      Object.defineProperty(ev, 'movementY', { value: 0 });
+      window.dispatchEvent(ev);
+    }
+    // User pauses 650ms reading confirmation copy without moving the mouse, then clicks (142, 118)
+    vi.advanceTimersByTime(650);
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 142, clientY: 118, detail: 1 }));
+
+    // Repeat on a second read-then-click
+    vi.advanceTimersByTime(900);
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 144, clientY: 119, detail: 1 }));
+
+    const summary = tracker.getSummary();
+    expect(summary.clicks).toBe(2);
+    expect(summary.clickWithoutApproachCount).toBe(0);
+    expect(summary.teleportCount).toBe(0);
+
+    // Clicking far away after >350ms pause without moving there MUST still count as clickWithoutApproach
+    vi.advanceTimersByTime(500);
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 600, clientY: 500, detail: 1 }));
+    expect(tracker.getSummary().clickWithoutApproachCount).toBe(1);
+
+    tracker.stop();
+    btn.remove();
+  });
+
+  it('catches OS Computer-Use single-hop cursor warp (non-zero OS movementX/Y) followed by click', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const tracker = createBehaviorTracker();
+    tracker.start();
+
+    const m1 = new MouseEvent('pointermove', { bubbles: true, clientX: 80, clientY: 80 });
+    Object.defineProperty(m1, 'movementX', { value: 4 });
+    Object.defineProperty(m1, 'movementY', { value: 2 });
+    window.dispatchEvent(m1);
+
+    // Instantaneous OS cursor warp (+720px in 10ms) with OS-populated movementX/Y
+    vi.advanceTimersByTime(10);
+    const warp = new MouseEvent('pointermove', { bubbles: true, clientX: 800, clientY: 500 });
+    Object.defineProperty(warp, 'movementX', { value: 720 });
+    Object.defineProperty(warp, 'movementY', { value: 420 });
+    window.dispatchEvent(warp);
+
+    vi.advanceTimersByTime(15);
+    window.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 800, clientY: 500, detail: 1 }));
+
+    const summary = tracker.getSummary();
+    expect(summary.teleportCount).toBeGreaterThanOrEqual(1);
+    tracker.stop();
+  });
+
+  it('detects untrusted plain Event("input") form fills, programmatic scroll without wheel/key/touch/pointer, and coalesced/hover-dwell stats while preserving INV-21', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const tracker = createBehaviorTracker();
+    tracker.start();
+
+    // 1. Programmatic React/DOM value injection dispatching plain Event('input') without inputType
+    window.dispatchEvent(new Event('input', { bubbles: true }));
+    window.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(tracker.getSummary().syntheticInputCount).toBe(2);
+
+    // 2. Programmatic scroll loop with zero wheel/touch/keydown/pointerdown
+    for (let i = 0; i < 6; i++) {
+      vi.advanceTimersByTime(60);
+      window.dispatchEvent(new Event('scroll'));
+    }
+    expect(tracker.getSummary().programmaticScrollCount).toBe(6);
+
+    // Human wheel-driven scroll MUST NOT increment programmaticScrollCount
+    vi.advanceTimersByTime(60);
+    window.dispatchEvent(new Event('wheel'));
+    vi.advanceTimersByTime(10);
+    window.dispatchEvent(new Event('scroll'));
+    expect(tracker.getSummary().wheelEvents).toBe(1);
+    expect(tracker.getSummary().programmaticScrollCount).toBe(6);
+
+    // 3. Coalesced high-frequency pointermove & instant hover-dwell clicks
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(100);
+      const pm = new MouseEvent('pointermove', { bubbles: true, clientX: 200 + i * 80, clientY: 150 });
+      Object.defineProperty(pm, 'movementX', { value: 8 });
+      Object.defineProperty(pm, 'movementY', { value: 0 });
+      Object.defineProperty(pm, 'getCoalescedEvents', { value: () => [{}, {}] });
+      window.dispatchEvent(pm);
+      vi.advanceTimersByTime(2);
+      window.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 200 + i * 80, clientY: 150, detail: 1 }));
+    }
+
+    const s = tracker.getSummary();
+    expect(s.coalescedMoveCount).toBe(3);
+    expect(s.hoverDwellSamples).toBe(3);
+    expect(s.avgHoverDwellMs).toBeLessThanOrEqual(10);
+    // INV-21 conservation strictly intact
+    expect(s.totalEvents).toBe(s.pointerMoves + s.clicks + s.keyPresses + s.scrolls + s.visibilityChanges);
+    tracker.stop();
+  });
 });

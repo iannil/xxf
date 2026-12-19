@@ -28,7 +28,7 @@ function drawProbe(ctx: CanvasRenderingContext2D): void {
   ctx.fillText('Cwm fjordbank glyphs vext quiz!', 14, 58);
 }
 
-export function collectCanvas(): CollectorExecutionOutput<CanvasFingerprint> {
+export function collectCanvas(includeDataUrl = true): CollectorExecutionOutput<CanvasFingerprint> {
   if (typeof document === 'undefined') return { status: 'unsupported', value: null, error: 'document unavailable' };
   const canvas = document.createElement('canvas');
   canvas.width = 300; canvas.height = 80;
@@ -52,5 +52,5 @@ export function collectCanvas(): CollectorExecutionOutput<CanvasFingerprint> {
   const dataUrlHash = hash64(dataUrl);
   // Keep UID stable when canvas output is actively randomized by noise-poisoning extensions
   const hashInput = noisePoisoned ? `${winding}|poisoned` : `${winding}|${dataUrlHash}`;
-  return { status: 'ok', hashInput, value: { winding, dataUrlHash, dataUrlLength: dataUrl.length, dataUrl, noisePoisoned } };
+  return { status: 'ok', hashInput, value: { winding, dataUrlHash, dataUrlLength: dataUrl.length, dataUrl: includeDataUrl ? dataUrl : '', noisePoisoned } };
 }

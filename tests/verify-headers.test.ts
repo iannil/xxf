@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  compareFingerprints,
   createRiskSDK,
   decodeToken,
   decodeTokenAsync,
@@ -237,5 +238,127 @@ describe('Multi-key rotation, context binding & verifyRiskHeaders', () => {
       expect(verified.valid).toBe(true);
     }
     await sdk.destroy();
+  });
+
+  it('rejects oversized tokens (CPU DoS protection) before decoding/HMAC', async () => {
+    const KEY = 'dos-secret-key';
+    const huge = 'XXF1!' + 'A'.repeat(20_000);
+    const dec = decodeToken(huge, KEY);
+    expect(dec.valid).toBe(false);
+    expect(dec.error).toMatch(/maximum|size|too large/i);
+
+    const verified = await verifyRiskHeaders({ 'xxf-ua': huge }, KEY);
+    expect(verified.valid).toBe(false);
+    expect(verified.error).toMatch(/maximum|size|too large/i);
+
+    // Custom smaller maxTokenBytes also fails closed
+    const normal = encodeToken('XXF', { v: 1, app: 'a', sc: 's', ts: Date.now(), nc: '1'.repeat(32) }, KEY);
+    expect(decodeToken(normal, KEY, { maxTokenBytes: 32 }).valid).toBe(false);
+  });
+
+  it('verifies HTTP header vs JS navigator cross-layer consistency, reconciles ua.am bitmask, checks requiredCollectors, and surfaces persistedUid drift', async () => {
+    const KEY = 'xlayer-secret';
+    const now = Date.now();
+
+    // 1. HTTP Sec-CH-UA-Platform / User-Agent says Linux while JS env claims macOS Chrome
+    const spoofedUa = encodeToken('XXF', {
+      v: 1, app: 'shop', sc: 'checkout', ts: now, nc: '1'.repeat(32), uid: 'a'.repeat(32),
+      au: 'closed', am: 0, bs: 0, vl: 'HUMAN', br: [],
+      env: { br: 'chrome', os: 'macos', mob: false, lang: 'en' },
+      fp: { navigator: '11', screen: '22' }, st: { automation: 'ok', navigator: 'ok', webgl: 'error' }, bh: {}, sl: null
+    }, KEY);
+    const driftedUid = encodeToken('UID', {
+      v: 1, uid: 'a'.repeat(32), fpCount: 7, persistedUid: 'b'.repeat(32)
+    }, KEY);
+
+    const mismatchRes = await verifyRiskHeaders(
+      {
+        'xxf-ua': spoofedUa,
+        'xxf-uid': driftedUid,
+        'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+        'sec-ch-ua-platform': '"Linux"',
+        'sec-ch-ua-mobile': '?0'
+      },
+      KEY,
+      { requiredCollectors: ['automation', 'webgl'] }
+    );
+    expect(mismatchRes.valid).toBe(true);
+    expect(mismatchRes.httpConsistency?.checked).toBe(true);
+    expect(mismatchRes.httpConsistency?.mismatch).toBe(true);
+    expect(mismatchRes.uidDrifted).toBe(true);
+    expect(mismatchRes.persistedUid).toBe('b'.repeat(32));
+    expect(mismatchRes.verdict?.codes).toEqual(
+      expect.arrayContaining(['xcol.http_ua_mismatch', 'xcol.uid_drifted', 'xcol.core_collector_missing'])
+    );
+    expect(mismatchRes.verdict?.label).toBe('BOT_OR_AI');
+
+    // 2. Consistent HTTP headers stay clean (zero false positives)
+    const consistentRes = await verifyRiskHeaders(
+      {
+        'xxf-ua': spoofedUa,
+        'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+        'sec-ch-ua-platform': '"macOS"',
+        'sec-ch-ua-mobile': '?0'
+      },
+      KEY
+    );
+    expect(consistentRes.valid).toBe(true);
+    expect(consistentRes.httpConsistency?.checked).toBe(true);
+    expect(consistentRes.httpConsistency?.mismatch).toBe(false);
+    expect(consistentRes.verdict?.codes).not.toContain('xcol.http_ua_mismatch');
+
+    // 3. Server reconciles ua.am bitmask even if client policy suppressed auto.* codes from br
+    const clientSuppressedUa = encodeToken('XXF', {
+      v: 1, app: 'shop', sc: 'checkout', ts: now, nc: '2'.repeat(32), uid: 'a'.repeat(32),
+      au: 'closed', am: (1 << 0) | (1 << 11), // webdriver + prototypeHooked
+      bs: 0, vl: 'HUMAN', br: [], fp: {}, st: { automation: 'ok' }, bh: {}, sl: null
+    }, KEY);
+    const reconciled = await verifyRiskHeaders({ 'xxf-ua': clientSuppressedUa }, KEY);
+    expect(reconciled.valid).toBe(true);
+    expect(reconciled.verdict?.codes).toEqual(expect.arrayContaining(['auto.webdriver', 'auto.proto_hook']));
+    expect(reconciled.verdict?.label).toBe('BOT_OR_AI');
+  });
+
+  it('compares per-collector fingerprint maps statelessly for external-monitor/zoom drift vs distinct devices', () => {
+    const fpA = {
+      navigator: '1111', screen: '2222', canvas: '3333', webgl: '4444',
+      fonts: '5555', mediaCodecs: '6666', audio: '7777'
+    };
+    // Same laptop plugged into external monitor (only screen hash changed)
+    const fpSameDeviceNewMonitor = { ...fpA, screen: '9999' };
+    const high = compareFingerprints(fpA, fpSameDeviceNewMonitor);
+    expect(high.similarity).toBeGreaterThan(0.85);
+    expect(high.sameDeviceLikelihood).toBe('high');
+    expect(high.changed).toEqual(['screen']);
+    expect(high.matched).toHaveLength(6);
+
+    // Different machine (hardware collectors diverged)
+    const fpOther = {
+      navigator: '1111', screen: '2222', canvas: 'aaaa', webgl: 'bbbb',
+      fonts: 'cccc', mediaCodecs: '6666', audio: 'dddd'
+    };
+    const low = compareFingerprints(fpA, fpOther);
+    expect(low.similarity).toBeLessThan(0.5);
+    expect(low.sameDeviceLikelihood).toBe('low');
+  });
+
+  it('hides window.__xxfModule.getSnapshot by default in production profile to eliminate client scoring oracle', async () => {
+    const w = window as unknown as { __xxfModule?: { getSnapshot?: unknown; getXxfToken: (s?: string) => string } };
+    const prodSdk = createRiskSDK({
+      appKey: 'oracle-guard', profile: 'production', secretKey: 'oracle-guard-secret',
+      autoMountFacade: true, persistUid: false, asyncTimeoutMs: 50
+    }).init();
+    expect(w.__xxfModule).toBeDefined();
+    expect(w.__xxfModule?.getSnapshot).toBeUndefined();
+    expect(typeof prodSdk.getSnapshot).toBe('function');
+    await prodSdk.destroy();
+
+    // Opt-in exposeSnapshotOnFacade: true restores facade snapshot access (e.g. internal lab/E2E)
+    const labProdSdk = createRiskSDK({
+      appKey: 'oracle-optin', profile: 'production', secretKey: 'oracle-guard-secret',
+      autoMountFacade: true, exposeSnapshotOnFacade: true, persistUid: false, asyncTimeoutMs: 50
+    }).init();
+    expect(typeof w.__xxfModule?.getSnapshot).toBe('function');
+    await labProdSdk.destroy();
   });
 });

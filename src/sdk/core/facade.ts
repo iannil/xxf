@@ -3,14 +3,14 @@ import { SDK_VERSION, type RiskSDK, type TokenContext, type XxfModuleFacade } fr
 type WinXxf = Window & { __xxfModule?: XxfModuleFacade; getXxfToken?: (s?: string, ctx?: TokenContext) => string; getUidToken?: () => string };
 const ownedMap = new WeakMap<XxfModuleFacade, { xxf?: (s?: string, ctx?: TokenContext) => string; uid?: () => string }>();
 
-export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true): XxfModuleFacade {
+export function installGlobalFacade(sdk: RiskSDK, mountShortcuts = true, exposeSnapshot = true): XxfModuleFacade {
   const facade: XxfModuleFacade = {
     version: SDK_VERSION,
     getXxfToken: (s, ctx) => sdk.getXxfToken(s, ctx),
     getUidToken: () => sdk.getUidToken(),
     getRiskParams: (s, ctx) => sdk.getRiskHeaders(s, ctx),
     getCompactHeaders: (s, ctx) => sdk.getCompactHeaders(s, ctx),
-    getSnapshot: () => sdk.getSnapshot(),
+    ...(exposeSnapshot ? { getSnapshot: () => sdk.getSnapshot() } : {}),
     resetBehavior: () => sdk.resetBehavior(),
     clearSliderReport: () => sdk.clearSliderReport(),
     resumeAudio: () => sdk.resumeAudio(),

@@ -497,3 +497,192 @@ describe('Upgraded behavior, keyboard/autofill, dual-monitor & slider kinematics
     await sdk.destroy();
   });
 });
+
+describe('v1.2 Stealth prototype integrity, expanded cross-collector checks & production slimming', () => {
+  it('detects Navigator.prototype getter hooks (bit 11) and V8-vs-Safari engine/UA mismatch (bit 12)', () => {
+    const protoDesc = Object.getOwnPropertyDescriptor(Navigator.prototype, 'webdriver');
+    try {
+      // Stealth prototype-level hook (leaves navigator own-property clean)
+      Object.defineProperty(Navigator.prototype, 'webdriver', {
+        configurable: true,
+        get: () => false
+      });
+      Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        get: () => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
+      });
+
+      const out = collectAutomation(false, false);
+      expect(out.status).toBe('ok');
+      expect(out.value?.flags.webdriverOwnProperty).toBe(false);
+      expect(out.value?.flags.prototypeHooked).toBe(true);
+      expect(out.value?.flags.engineUaMismatch).toBe(true);
+      expect((out.value?.riskMask ?? 0) & ((1 << 11) | (1 << 12))).toBe((1 << 11) | (1 << 12));
+
+      const v = evaluateRisk({ collectors: { automation: okCol('automation', out.value) } });
+      expect(v.codes).toEqual(expect.arrayContaining(['auto.proto_hook', 'auto.engine_ua_mismatch']));
+      expect(v.label).toBe('BOT_OR_AI');
+    } finally {
+      if (protoDesc) Object.defineProperty(Navigator.prototype, 'webdriver', protoDesc);
+      else delete (Navigator.prototype as unknown as Record<string, unknown>).webdriver;
+    }
+  });
+
+  it('catches GPU/OS mismatch, UA/Client-Hints mismatch, bidirectional Win<->Mac font mismatch, headless peripherals, and new behavior rules', () => {
+    // 1. Windows server spoofing macOS (Direct3D11 GPU + Win fonts + Linux/Win platform mismatch)
+    const winSpoofingMac = evaluateRisk({
+      collectors: {
+        navigator: okCol('navigator', {
+          userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+          platform: 'Win32', vendor: 'Google Inc.', language: 'en-US', languages: ['en-US'],
+          hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 0, cookieEnabled: true, doNotTrack: null,
+          timezone: 'UTC', timezoneOffset: 0, uaBrands: [], uaPlatform: 'Windows', uaMobile: false
+        }),
+        webgl: okCol('webgl', {
+          vendor: 'Google', renderer: 'ANGLE (NVIDIA, Direct3D11 vs_5_0)',
+          unmaskedVendor: 'Google Inc. (NVIDIA)', unmaskedRenderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0)',
+          isSoftwareRenderer: false, noisePoisoned: false
+        }),
+        fonts: okCol('fonts', {
+          detected: ['Arial', 'Segoe UI', 'Calibri', 'Consolas'],
+          detectedCount: 4, testedCount: 34, method: 'canvas'
+        }),
+        mediaDevices: okCol('mediaDevices', {
+          counts: { audioinput: 0, audiooutput: 0, videoinput: 0 }, total: 0, hasLabels: false, structureHash: '0'
+        }),
+        plugins: okCol('plugins', {
+          pdfViewerEnabled: false, pluginCount: 0, plugins: [], mimeTypeCount: 0, mimeTypes: []
+        })
+      },
+      behavior: { hoverDwellSamples: 4, avgHoverDwellMs: 3, programmaticScrollCount: 6 }
+    });
+    expect(winSpoofingMac.codes).toEqual(
+      expect.arrayContaining([
+        'xcol.gpu_os_mismatch',
+        'xcol.ua_ch_mismatch',
+        'xcol.os_font_mismatch',
+        'xcol.headless_peripherals',
+        'bh.zero_hover_dwell',
+        'bh.programmatic_scroll'
+      ])
+    );
+    expect(winSpoofingMac.label).toBe('BOT_OR_AI');
+
+    // 2. macOS spoofing Windows (Apple GPU + Mac fonts)
+    const macSpoofingWin = evaluateRisk({
+      collectors: {
+        navigator: okCol('navigator', {
+          userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+          platform: 'Win32', vendor: 'Google Inc.', language: 'en-US', languages: ['en-US'],
+          hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 0, cookieEnabled: true, doNotTrack: null,
+          timezone: 'UTC', timezoneOffset: 0, uaBrands: [], uaPlatform: 'Windows', uaMobile: false
+        }),
+        webgl: okCol('webgl', {
+          vendor: 'Apple', renderer: 'Apple M3 Pro', unmaskedVendor: 'Apple', unmaskedRenderer: 'Apple M3 Pro',
+          isSoftwareRenderer: false, noisePoisoned: false
+        }),
+        fonts: okCol('fonts', {
+          detected: ['Arial', 'PingFang SC', 'Helvetica Neue', 'Menlo'],
+          detectedCount: 4, testedCount: 34, method: 'canvas'
+        })
+      }
+    });
+    expect(macSpoofingWin.codes).toEqual(expect.arrayContaining(['xcol.gpu_os_mismatch', 'xcol.os_font_mismatch']));
+  });
+
+  it('detects WebGL readPixels noise poisoning, stabilizes WebGL UID hash, and keeps screen hash invariant to browser DPR zoom', async () => {
+    let readCall = 0;
+    const mockGl = {
+      VENDOR: 1, RENDERER: 2, VERSION: 3, SHADING_LANGUAGE_VERSION: 4,
+      MAX_TEXTURE_SIZE: 5, MAX_VERTEX_ATTRIBS: 6, MAX_VIEWPORT_DIMS: 7,
+      FRAGMENT_SHADER: 8, VERTEX_SHADER: 9, HIGH_FLOAT: 10, ARRAY_BUFFER: 11,
+      STATIC_DRAW: 12, FLOAT: 13, COLOR_BUFFER_BIT: 14, TRIANGLES: 15, RGBA: 16, UNSIGNED_BYTE: 17,
+      getExtension: () => null, getParameter: () => 'Apple M3', getSupportedExtensions: () => ['EXT_a'],
+      getShaderPrecisionFormat: () => ({ rangeMin: 127, rangeMax: 127, precision: 23 }),
+      createShader: () => ({}), createProgram: () => ({}), shaderSource: () => {}, compileShader: () => {},
+      attachShader: () => {}, linkProgram: () => {}, useProgram: () => {}, createBuffer: () => ({}),
+      bindBuffer: () => {}, bufferData: () => {}, getAttribLocation: () => 0, enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {}, clearColor: () => {}, clear: () => {}, drawArrays: () => {},
+      readPixels: (_x: number, _y: number, _w: number, _h: number, _f: number, _t: number, buf: Uint8Array) => {
+        buf.fill(++readCall);
+      },
+      deleteShader: () => {}, deleteProgram: () => {}, deleteBuffer: () => {}
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockGl as unknown as WebGLRenderingContext);
+
+    const w1 = await runCollector('webgl', collectWebGL);
+    const w2 = await runCollector('webgl', collectWebGL);
+    expect(w1.status).toBe('ok');
+    expect(w1.value?.noisePoisoned).toBe(true);
+    expect(w1.hash).toBe(w2.hash);
+    expect(evaluateRisk({ collectors: { webgl: w1 } }).codes).toContain('xcol.fp_noise_poisoned');
+
+    // Screen hash invariant to browser zoom (devicePixelRatio 2 -> 2.5)
+    const origDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+    try {
+      Object.defineProperty(screen, 'width', { configurable: true, value: 1440 });
+      Object.defineProperty(screen, 'height', { configurable: true, value: 900 });
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 2 });
+      const s1 = await runCollector('screen', collectScreen);
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 2.5 });
+      const s2 = await runCollector('screen', collectScreen);
+      expect(s1.hash).toBe(s2.hash);
+    } finally {
+      if (origDpr) Object.defineProperty(window, 'devicePixelRatio', origDpr);
+    }
+  });
+
+  it('omits bulky canvas.dataUrl & audio.waveformPreview in production profile and supports nonBlockingCollectors for fast ready()', async () => {
+    const mockCtx = {
+      textBaseline: '', font: '', fillStyle: '', strokeStyle: '', globalCompositeOperation: '',
+      createLinearGradient: () => ({ addColorStop: vi.fn() }),
+      fillRect: vi.fn(), beginPath: vi.fn(), arc: vi.fn(), closePath: vi.fn(), fill: vi.fn(),
+      stroke: vi.fn(), bezierCurveTo: vi.fn(), moveTo: vi.fn(), fillText: vi.fn(), rect: vi.fn(),
+      isPointInPath: () => false
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,LARGEPAYLOAD');
+
+    class MockOffline {
+      sampleRate = 44100;
+      destination = { maxChannelCount: 1 };
+      createOscillator() { return { type: 'sawtooth', frequency: { setValueAtTime: vi.fn(), value: 10000 }, connect: vi.fn(), start: vi.fn() }; }
+      async startRendering() { return { getChannelData: () => new Float32Array(4096).fill(0.3) }; }
+    }
+    class HangingPeerConnection {
+      onicecandidate = null;
+      createDataChannel() { return {}; }
+      async createOffer() { return { type: 'offer', sdp: 'v=0\r\n' }; }
+      async setLocalDescription() {}
+      close() {}
+    }
+    Object.defineProperty(window, 'OfflineAudioContext', { configurable: true, writable: true, value: MockOffline });
+    Object.defineProperty(window, 'RTCPeerConnection', { configurable: true, writable: true, value: HangingPeerConnection });
+
+    try {
+      const sdk = createRiskSDK({
+        appKey: 'prod-fast', profile: 'production', secretKey: 'prod-fast-secret-key',
+        autoMountFacade: false, persistUid: false, asyncTimeoutMs: 800,
+        nonBlockingCollectors: ['webrtc']
+      });
+      const t0 = performance.now();
+      const snap = await sdk.ready(800);
+      const elapsed = performance.now() - t0;
+
+      // ready() did NOT block waiting on hanging WebRTC (600-900ms)
+      expect(elapsed).toBeLessThan(350);
+      // Production slimming drops bulky raw dataUrl and waveformPreview while retaining hashes
+      const cv = snap.collectors.canvas.value as { dataUrl: string; dataUrlHash: string; dataUrlLength: number } | null;
+      const av = snap.collectors.audio.value as { waveformPreview: number[]; sliceHash: string } | null;
+      expect(cv?.dataUrl).toBe('');
+      expect(cv?.dataUrlHash).toMatch(/^[0-9a-f]{16}$/);
+      expect(cv?.dataUrlLength).toBeGreaterThan(0);
+      expect(av?.waveformPreview).toEqual([]);
+      expect(av?.sliceHash).toMatch(/^[0-9a-f]{16}$/);
+      await sdk.destroy();
+    } finally {
+      // @ts-expect-error clean mock
+      delete window.RTCPeerConnection;
+    }
+  });
+});

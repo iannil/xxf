@@ -14,7 +14,7 @@ type OfflineAudioCtor = new (channels: number, length: number, sampleRate: numbe
 const GESTURES: ReadonlyArray<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart'];
 const setParam = (p: AudioParam, v: number, t: number) => (typeof p.setValueAtTime === 'function' ? p.setValueAtTime(v, t) : (p.value = v));
 
-function summarizeSamples(ch: Float32Array) {
+function summarizeSamples(ch: Float32Array, includePreview = true) {
   let absSum = 0, sqSum = 0;
   for (let i = 0; i < ch.length; i++) { absSum += Math.abs(ch[i]); sqSum += ch[i] * ch[i]; }
   const sampleSum = round(absSum, 8), rms = round(Math.sqrt(sqSum / Math.max(1, ch.length)), 8);
@@ -22,7 +22,7 @@ function summarizeSamples(ch: Float32Array) {
   for (let i = 0; i < Math.min(256, ch.length); i++) sliceParts.push(ch[i].toFixed(6));
   if (ch.length >= 2304) for (let i = 2048; i < 2304; i++) sliceParts.push(ch[i].toFixed(6));
   const waveformPreview: number[] = [];
-  if (ch.length > 0) {
+  if (includePreview && ch.length > 0) {
     const stride = Math.max(1, Math.floor(ch.length / 128));
     for (let i = 0; i < 128; i++) waveformPreview.push(round(ch[Math.min(ch.length - 1, i * stride)], 5));
   }
@@ -33,7 +33,7 @@ export function createRealtimeAudioCollector(
   options: AudioCollectorOptions = {},
   onUpdate?: (result: CollectorResult<AudioCollectorValue>) => void
 ): AudioCollectorController {
-  const { frequency = 10000, bufferSize = 4096, fftSize = 2048, autoResumeOnGesture = true, keepStreamAlive = true } = options;
+  const { frequency = 10000, bufferSize = 4096, fftSize = 2048, autoResumeOnGesture = true, keepStreamAlive = true, includeWaveformPreview = true } = options;
   let ctx: AudioContext | null = null, osc: OscillatorNode | null = null, analyser: AnalyserNode | null = null;
   let proc: ScriptProcessorNode | null = null, gain: GainNode | null = null;
   let captured = false, released = false, gestureBound = false, frameAttempts = 0, runEpoch = 0, startedAt = nowMs();
@@ -97,7 +97,7 @@ export function createRealtimeAudioCollector(
       for (let i = 0; i < bins.length; i += step) parts.push(Number.isFinite(bins[i]) ? bins[i].toFixed(3) : '-inf');
       analyserHash = hash64(parts.join(','));
     }
-    const next = emitOk(buildMeta({ state: ctx ? ctx.state : 'running', ...summarizeSamples(ch), analyserHash, framesCaptured: frameAttempts, streamKeptAlive: keepStreamAlive }));
+    const next = emitOk(buildMeta({ state: ctx ? ctx.state : 'running', ...summarizeSamples(ch, includeWaveformPreview), analyserHash, framesCaptured: frameAttempts, streamKeptAlive: keepStreamAlive }));
     const done = pendingResolve; pendingResolve = null; done?.(next);
     if (!keepStreamAlive) void release();
   };
@@ -179,7 +179,7 @@ export function createRealtimeAudioCollector(
         const first = await renderOfflineOnce(OfflineCtor, bufferSize, 1200);
         if (released || myEpoch !== runEpoch) return current;
         const ch1 = first.buffer.getChannelData(0);
-        const summary1 = summarizeSamples(ch1);
+        const summary1 = summarizeSamples(ch1, includeWaveformPreview);
 
         // Fast second render check detects per-render audio noise poisoning (farbling / anti-detect)
         let noisePoisoned = false;
@@ -187,7 +187,7 @@ export function createRealtimeAudioCollector(
           try {
             const second = await renderOfflineOnce(OfflineCtor, bufferSize, 400);
             if (released || myEpoch !== runEpoch) return current;
-            const summary2 = summarizeSamples(second.buffer.getChannelData(0));
+            const summary2 = summarizeSamples(second.buffer.getChannelData(0), false);
             noisePoisoned = summary2.sliceHash !== summary1.sliceHash || Math.abs(summary2.sampleSum - summary1.sampleSum) > 1e-6;
           } catch {
             if (released || myEpoch !== runEpoch) return current;
