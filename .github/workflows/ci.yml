@@ -59,7 +59,7 @@ jobs:
         run: npm run redteam:browsers
       - name: Upload red-team report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: redteam-report
           path: dist/redteam-report.json
