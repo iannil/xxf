@@ -173,7 +173,7 @@ function renderCard(family, rep) {
   const cfg = PROTOCOL.find((p) => p.family === family);
   if (!cfg) return renderDone();
   const pace = family === 'B' ? '<div class="pace">' + bPace(rep) + '</div>' : '';
-  const typeRow = family === 'D' ? '<input id="type-input" type="text" readonly placeholder="点这里输入" />' : '';
+  const typeRow = family === 'D' ? '<input id="type-input" type="text" placeholder="点这里输入" />' : '';
   const gestureEl =
     family === 'A' ? '<button id="tap-target" type="button">点我</button>' :
     family === 'B' ? '<input id="slider" type="range" min="0" max="100" value="0" />' :
