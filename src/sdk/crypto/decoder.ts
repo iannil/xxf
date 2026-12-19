@@ -324,11 +324,27 @@ export async function verifyRiskHeaders(
         const rawDtCv = bh.sl.dtCv;
         const dtCadenceArtifact =
           isDownsampled && (typeof rawDtCv !== 'number' || rawDtCv >= UNIFORM_DT_CV_THRESHOLD);
+        // Re-derive approachedBeforeDrag from the serialized approach ring when present —
+        // the exact tracker.hasRecentApproach predicate (>=2 entries within 600ms of the
+        // pointerdown, one within 90px). Absent/null (touch, legacy payloads) falls back
+        // to the client claim, preserving behavior for every existing integrator.
+        let approachedBeforeDrag = bh.sl.approachedBeforeDrag;
+        if (Array.isArray(bh.sl.approachRing)) {
+          let recent = 0, near = false;
+          for (const step of bh.sl.approachRing) {
+            if (!Array.isArray(step) || step.length < 3) continue;
+            const adx = Number(step[0]), ady = Number(step[1]), adt = Number(step[2]);
+            if (!Number.isFinite(adx) || !Number.isFinite(ady) || !Number.isFinite(adt) || adt < 0 || adt > 600) continue;
+            recent += 1;
+            if (Math.hypot(adx, ady) <= 90) near = true;
+          }
+          approachedBeforeDrag = recent >= 2 && near;
+        }
         serverSliderReport = reconstructSliderFromCompactTrail(
           trail,
           bh.sl.targetDistance,
           8,
-          { approachedBeforeDrag: bh.sl.approachedBeforeDrag, ignoreUniformDt: dtCadenceArtifact }
+          { approachedBeforeDrag, ignoreUniformDt: dtCadenceArtifact }
         );
         if (Math.abs(serverSliderReport.distanceX - bh.sl.distanceX) > 4) {
           return fail('Slider compactTrail distance mismatch (possible client tampering)');

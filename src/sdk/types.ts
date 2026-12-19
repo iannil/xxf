@@ -97,6 +97,10 @@ export interface SliderReport {
   linearity: number; overshootPx: number; dtCv: number; zeroMovementRatio: number;
   xSpeedCv: number; ySignFlipRatio: number;
   approachedBeforeDrag: boolean; anomalies: string[]; humanScore: number;
+  /** Evidence for approachedBeforeDrag: [dx, dy, dtBeforeDown] relative to the pointerdown point; null/absent = touch or legacy (claim fallback). */
+  approachRing?: Array<[number, number, number]> | null;
+  /** Per-point hardware-movement flags, row-aligned with compactTrail via pickIndices: 1 = movementX/Y known zero, 0 = known non-zero, -1 = unknown. */
+  zeroMvFlags?: number[];
   compactTrail: Array<[number, number, number]>; points: SliderPoint[];
 }
 export interface SliderSession {

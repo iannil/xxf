@@ -1,0 +1,63 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createRiskSDK, verifyRiskHeaders } from '../src/sdk';
+import { FORGE_KEY, makeForgedHeaders } from './forge';
+
+afterEach(() => { localStorage.clear(); });
+
+// ---- 共享轨迹(与 verify-headers 的 dtCv 套件同形状)----
+// 32 点(降采样形态):均匀 10ms 节奏,31 步 × 6px = 186px,平 y
+const uniformTrail = Array.from({ length: 32 }, (_, i) => (i === 0 ? [0, 0, 0] : [6, 0, 10]) as [number, number, number]);
+// 同几何,dt 10/11ms 微抖 → 重建 dtCv ≈ 0.043 < 0.08
+const jitteryTrail = Array.from({ length: 32 }, (_, i) => (i === 0 ? [0, 0, 0] : [6, 0, i % 4 === 3 ? 11 : 10]) as [number, number, number]);
+
+describe('laundering matrix — approach evidence (sl.no_approach)', () => {
+  it('CAUGHT: ring present but failing the predicate overrides a true claim', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: jitteryTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 45, dtCv: 0.25, approachedBeforeDrag: true, approachRing: []
+    }, '1'.repeat(32));
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.serverSliderReport?.anomalies).toContain('no-approach-before-drag');
+    expect(res.verdict?.codes).toContain('sl.no_approach');
+  });
+
+  it('CAUGHT (pin): ring passing the predicate keeps the true claim penalty-free', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: jitteryTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 55, dtCv: 0.25, approachedBeforeDrag: true, approachRing: [[15, 8, 300], [40, 20, 80]]
+    }, '2'.repeat(32));
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.serverSliderReport?.anomalies).not.toContain('no-approach-before-drag');
+    expect(res.verdict?.codes).not.toContain('sl.no_approach');
+  });
+
+  it('CAUGHT (pin): approachRing null falls back to the client claim (touch/legacy semantics)', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: uniformTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 35, dtCv: 0.25, approachedBeforeDrag: true, approachRing: null
+    }, '3'.repeat(32));
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.verdict?.codes).not.toContain('sl.no_approach');
+  });
+
+  it('CAUGHT (e2e): a real jsdom approach fills the ring and the report carries evidence', async () => {
+    const sdk = createRiskSDK({
+      appKey: 'ring-e2e', profile: 'production', secretKey: FORGE_KEY,
+      autoMountFacade: false, persistUid: false, asyncTimeoutMs: 50
+    }).init(); // init() 内部 tracker.reset(); tracker.start()(engine.ts),无需手动启停
+    for (const [x, y] of [[180, 290], [195, 298], [205, 302]]) {
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y }));
+    }
+    const s = sdk.createSliderSession(200);
+    s.start(205, 302, 1000, 'mouse');
+    s.move(210, 303, 1020, 5, 1);
+    s.move(230, 305, 1044, 20, 2);
+    const report = s.end(230, 305, 1100);
+    await sdk.destroy();
+    expect(Array.isArray(report.approachRing)).toBe(true);
+    expect(report.approachRing!.length).toBeGreaterThanOrEqual(2);
+  });
+});

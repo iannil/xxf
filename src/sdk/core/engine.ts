@@ -234,9 +234,15 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
     getXxfToken, getUidToken, getRiskHeaders, getCompactHeaders, attachHeaders,
     createSliderSession: (target) => {
       const sessionEpoch = epoch;
+      let down: { x: number; y: number; tWall: number } | null = null, downTouch = false;
       return buildSliderSession(target, (r) => {
+        r.approachRing = !down || downTouch ? null : tracker.snapshotApproachRing(down.x, down.y, down.tWall);
         if (initialized && sessionEpoch === epoch) { lastSlider = r; lastSliderAt = Date.now(); notify(); }
-      }, (x, y) => tracker.isRecentTouch() || tracker.hasRecentApproach(x, y));
+      }, (x, y) => {
+        down = { x, y, tWall: Date.now() };
+        downTouch = tracker.isRecentTouch();
+        return downTouch || tracker.hasRecentApproach(x, y);
+      });
     },
     getLastSliderReport: () => {
       const s = getActiveSlider();

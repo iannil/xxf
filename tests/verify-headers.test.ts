@@ -8,6 +8,7 @@ import {
   uninstallGlobalFacade,
   verifyRiskHeaders
 } from '../src/sdk';
+import { FORGE_KEY as GATE_KEY, makeForgedHeaders } from './forge';
 
 afterEach(() => {
   uninstallGlobalFacade();
@@ -364,29 +365,12 @@ describe('Multi-key rotation, context binding & verifyRiskHeaders', () => {
 });
 
 describe('dtCv-gated uniform-dt suppression on downsampled trails (>=32pt evasion fix)', () => {
-  const GATE_KEY = 'uniform-dt-gate-secret';
-
   // 32 点(降采样形态):均匀 10ms 节奏,31 步 × 6px = 186px,平 y
   const uniformTrail = Array.from({ length: 32 }, (_, i) => (i === 0 ? [0, 0, 0] : [6, 0, 10]) as [number, number, number]);
   // 同几何,dt 10/11ms 微抖 → 重建 dtCv ≈ 0.043 < 0.08(未抑制时会触发)
   const jitteryTrail = Array.from({ length: 32 }, (_, i) => (i === 0 ? [0, 0, 0] : [6, 0, i % 4 === 3 ? 11 : 10]) as [number, number, number]);
   // 10 点(未降采样):严格路径与 dtCv 无关
   const shortUniformTrail = Array.from({ length: 10 }, (_, i) => (i === 0 ? [0, 0, 0] : [6, 0, 10]) as [number, number, number]);
-
-  const makeForgedHeaders = async (slOverrides: Record<string, unknown>, nc: string): Promise<Record<string, string>> => {
-    const sdk = createRiskSDK({
-      appKey: 'gate-app', profile: 'production', secretKey: GATE_KEY,
-      autoMountFacade: false, persistUid: false, asyncTimeoutMs: 50
-    }).init();
-    const headers = sdk.getRiskHeaders('checkout');
-    const decBh = decodeToken<Record<string, unknown>>(headers['xxf-bh'], GATE_KEY);
-    const forgedBh = encodeToken('BH', {
-      ...decBh.payload!, nc,
-      sl: { anomalies: [], approachedBeforeDrag: true, ...((decBh.payload!.sl as Record<string, unknown>) ?? {}), ...slOverrides }
-    }, GATE_KEY);
-    await sdk.destroy();
-    return { 'xxf-ua': headers['xxf-ua'], 'xxf-bh': forgedBh };
-  };
 
   it('#1 fires uniform-dt when raw dtCv < 0.08 even on a 32-point downsampled trail (evasion closed)', async () => {
     const headers = await makeForgedHeaders({

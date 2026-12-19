@@ -4,6 +4,7 @@ import { round, stddev } from '../core/utils';
 export interface BehaviorTracker {
   start(): void; stop(): void; reset(): void; getSummary(): BehaviorSummary;
   hasRecentApproach(x: number, y: number, now?: number): boolean; isRecentTouch(now?: number): boolean;
+  snapshotApproachRing(downX: number, downY: number, downTWall: number): Array<[number, number, number]>;
 }
 
 const pushCap = <T>(a: T[], max: number, v: T) => { if (a.length >= max) a.shift(); a.push(v); };
@@ -233,6 +234,9 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     reset,
     hasRecentApproach,
     isRecentTouch: (now = Date.now()) => lastTouchTs > 0 && now - lastTouchTs <= 800,
+    snapshotApproachRing: (downX, downY, downTWall) => approachRing.slice(-16).map(
+      (r) => [Math.round(r.x - downX), Math.round(r.y - downY), Math.max(0, Math.round(downTWall - r.t))] as [number, number, number]
+    ),
     getSummary: (): BehaviorSummary => {
       const keyStd = stddev(keyIntervals);
       const keyMean = meanOf(keyIntervals);
