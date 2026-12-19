@@ -10,6 +10,13 @@ export interface BehaviorTracker {
 const pushCap = <T>(a: T[], max: number, v: T) => { if (a.length >= max) a.shift(); a.push(v); };
 const meanOf = (a: number[]) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
 
+// Trailing-window entropy (event-flood fix spec §2.2): a one-shot high-entropy flood
+// ahead of a robotic tail used to dilute the 120-cap ring below the 0.35 code threshold
+// (risk.ts). Scoring only the last ENTROPY_WINDOW entries makes the most recent segment
+// dominate; shorter rings degrade to the full-ring computation. Residual: continuous
+// in-window stuffing still dilutes (ACCEPTED — THREAT-MODEL).
+const ENTROPY_WINDOW = 16;
+
 export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTracker {
   let startedAt = Date.now(), stoppedAt: number | null = null, active = false;
   let pointerMoves = 0, rawPointerMoves = 0, zeroMovementMoves = 0, clicks = 0, measurableClicks = 0;
@@ -49,7 +56,12 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
         if ((dt <= 120 && dist > 260 && zeroMv) || (dt <= 30 && dist > 320)) teleportCount += 1;
       }
     }
-    pushCap(approachRing, 24, (lastRaw = { x, y, t: now }));
+    // Trust-gate the evidence ring + lastRaw (event-flood fix spec §2.1): untrusted
+    // synthetic pointermove must not fabricate approach evidence or rewrite the
+    // teleport/click baselines. Kinematic trail, pointerRing (entropy source) and
+    // trust(ev) counters deliberately stay untrusted-inclusive — they ARE the evidence
+    // chain for untrusted drags (zero-movement + untrusted_events must keep firing).
+    if (ev.isTrusted) pushCap(approachRing, 24, (lastRaw = { x, y, t: now }));
     if (now - lastPointerTs < 50) return;
     lastPointerTs = now; pointerMoves += 1; trust(ev); pushCap(pointerRing, 120, { x, y }); emit();
   };
@@ -175,11 +187,12 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
   };
 
   const pointerEntropy = (): number => {
-    if (pointerRing.length < 3) return 0;
+    const ring = pointerRing.length > ENTROPY_WINDOW ? pointerRing.slice(-ENTROPY_WINDOW) : pointerRing;
+    if (ring.length < 3) return 0;
     const bins = new Uint16Array(8);
     let count = 0;
-    for (let i = 1; i < pointerRing.length; i++) {
-      const dx = pointerRing[i].x - pointerRing[i - 1].x, dy = pointerRing[i].y - pointerRing[i - 1].y;
+    for (let i = 1; i < ring.length; i++) {
+      const dx = ring[i].x - ring[i - 1].x, dy = ring[i].y - ring[i - 1].y;
       if (dx || dy) { bins[Math.min(7, Math.floor(((Math.atan2(dy, dx) + Math.PI) / (Math.PI * 2)) * 8))] += 1; count += 1; }
     }
     if (!count) return 0;

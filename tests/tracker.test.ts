@@ -103,46 +103,54 @@ describe('behavior/tracker', () => {
       }) as DOMRect;
     document.body.appendChild(btn);
 
-    const tracker = createBehaviorTracker();
-    tracker.start();
+    const listeners = new Map<string, (ev: Event) => void>();
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, fn) => {
+      listeners.set(String(type), fn as (ev: Event) => void);
+    });
+    const rmSpy = vi.spyOn(window, 'removeEventListener').mockImplementation(() => {});
 
-    // 1. Click exact button center (160, 120) with zero prior pointermove -> clickWithoutApproach + centerClick
-    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 160, clientY: 120, detail: 1 }));
+    try {
+      const tracker = createBehaviorTracker();
+      tracker.start();
 
-    // 2. Move cursor across screen with movementX=0, movementY=0 (CDP-style)
-    for (let i = 0; i < 8; i++) {
-      vi.advanceTimersByTime(20);
-      const ev = new MouseEvent('pointermove', { bubbles: true, clientX: 10 + i * 12, clientY: 10 + i * 5 });
-      Object.defineProperty(ev, 'movementX', { value: 0 });
-      Object.defineProperty(ev, 'movementY', { value: 0 });
-      window.dispatchEvent(ev);
+      // 1. Click exact button center (160, 120) with zero prior pointermove -> clickWithoutApproach + centerClick
+      listeners.get('click')?.({ type: 'click', isTrusted: true, target: btn, clientX: 160, clientY: 120, detail: 1 } as unknown as Event);
+
+      // 2. Move cursor across screen with movementX=0, movementY=0 (CDP-style)
+      for (let i = 0; i < 8; i++) {
+        vi.advanceTimersByTime(20);
+        listeners.get('pointermove')?.({ type: 'pointermove', isTrusted: true, pointerType: 'mouse', clientX: 10 + i * 12, clientY: 10 + i * 5, movementX: 0, movementY: 0 } as unknown as Event);
+      }
+
+      // 3. Teleport >120px away from last pointer (94, 45) directly to button center (160, 120)? Use (400, 300) for clear >120px jump
+      vi.advanceTimersByTime(30);
+      btn.getBoundingClientRect = () =>
+        ({
+          left: 340,
+          top: 280,
+          width: 120,
+          height: 40,
+          right: 460,
+          bottom: 320,
+          x: 340,
+          y: 280,
+          toJSON: () => ({})
+        }) as DOMRect;
+      listeners.get('click')?.({ type: 'click', isTrusted: true, target: btn, clientX: 400, clientY: 300, detail: 1 } as unknown as Event);
+
+      const summary = tracker.getSummary();
+      expect(summary.clickWithoutApproachCount).toBe(1);
+      expect(summary.teleportCount).toBeGreaterThanOrEqual(1);
+      expect(summary.centerClickCount).toBe(2);
+      expect(summary.centerClickRatio).toBe(1);
+      expect(summary.rawPointerMoves).toBeGreaterThanOrEqual(7);
+      expect(summary.zeroMovementRatio).toBeGreaterThanOrEqual(0.8);
+
+      tracker.stop();
+    } finally {
+      addSpy.mockRestore();
+      rmSpy.mockRestore();
     }
-
-    // 3. Teleport >120px away from last pointer (94, 45) directly to button center (160, 120)? Use (400, 300) for clear >120px jump
-    vi.advanceTimersByTime(30);
-    btn.getBoundingClientRect = () =>
-      ({
-        left: 340,
-        top: 280,
-        width: 120,
-        height: 40,
-        right: 460,
-        bottom: 320,
-        x: 340,
-        y: 280,
-        toJSON: () => ({})
-      }) as DOMRect;
-    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 400, clientY: 300, detail: 1 }));
-
-    const summary = tracker.getSummary();
-    expect(summary.clickWithoutApproachCount).toBe(1);
-    expect(summary.teleportCount).toBeGreaterThanOrEqual(1);
-    expect(summary.centerClickCount).toBe(2);
-    expect(summary.centerClickRatio).toBe(1);
-    expect(summary.rawPointerMoves).toBeGreaterThanOrEqual(7);
-    expect(summary.zeroMovementRatio).toBeGreaterThanOrEqual(0.8);
-
-    tracker.stop();
     btn.remove();
   });
 
@@ -165,34 +173,42 @@ describe('behavior/tracker', () => {
       }) as DOMRect;
     document.body.appendChild(btn);
 
-    const tracker = createBehaviorTracker();
-    tracker.start();
+    const listeners = new Map<string, (ev: Event) => void>();
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, fn) => {
+      listeners.set(String(type), fn as (ev: Event) => void);
+    });
+    const rmSpy = vi.spyOn(window, 'removeEventListener').mockImplementation(() => {});
 
-    let prevX = 110;
-    let prevY = 105;
-    for (let i = 1; i <= 8; i++) {
-      vi.advanceTimersByTime(16 + (i % 3) * 4);
-      const nextX = prevX + 4;
-      const nextY = prevY + 2;
-      const ev = new MouseEvent('pointermove', { bubbles: true, clientX: nextX, clientY: nextY });
-      Object.defineProperty(ev, 'movementX', { value: nextX - prevX });
-      Object.defineProperty(ev, 'movementY', { value: nextY - prevY });
-      window.dispatchEvent(ev);
-      prevX = nextX;
-      prevY = nextY;
+    try {
+      const tracker = createBehaviorTracker();
+      tracker.start();
+
+      let prevX = 110;
+      let prevY = 105;
+      for (let i = 1; i <= 8; i++) {
+        vi.advanceTimersByTime(16 + (i % 3) * 4);
+        const nextX = prevX + 4;
+        const nextY = prevY + 2;
+        listeners.get('pointermove')?.({ type: 'pointermove', isTrusted: true, pointerType: 'mouse', clientX: nextX, clientY: nextY, movementX: nextX - prevX, movementY: nextY - prevY } as unknown as Event);
+        prevX = nextX;
+        prevY = nextY;
+      }
+
+      vi.advanceTimersByTime(25);
+      // Click off-center (center is 160,120; click at 142,121)
+      listeners.get('click')?.({ type: 'click', isTrusted: true, target: btn, clientX: 142, clientY: 121, detail: 1 } as unknown as Event);
+
+      const summary = tracker.getSummary();
+      expect(summary.clickWithoutApproachCount).toBe(0);
+      expect(summary.teleportCount).toBe(0);
+      expect(summary.centerClickCount).toBe(0);
+      expect(summary.zeroMovementRatio).toBe(0);
+
+      tracker.stop();
+    } finally {
+      addSpy.mockRestore();
+      rmSpy.mockRestore();
     }
-
-    vi.advanceTimersByTime(25);
-    // Click off-center (center is 160,120; click at 142,121)
-    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 142, clientY: 121, detail: 1 }));
-
-    const summary = tracker.getSummary();
-    expect(summary.clickWithoutApproachCount).toBe(0);
-    expect(summary.teleportCount).toBe(0);
-    expect(summary.centerClickCount).toBe(0);
-    expect(summary.zeroMovementRatio).toBe(0);
-
-    tracker.stop();
     btn.remove();
   });
 
@@ -277,6 +293,76 @@ describe('behavior/tracker', () => {
     }
   });
 
+  it('excludes untrusted synthetic pointermove from approachRing/lastRaw; trusted moves still count (event-flood fix spec §2.1)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const listeners = new Map<string, (ev: Event) => void>();
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, fn) => {
+      listeners.set(String(type), fn as (ev: Event) => void);
+    });
+    const rmSpy = vi.spyOn(window, 'removeEventListener').mockImplementation(() => {});
+    try {
+      const tracker = createBehaviorTracker();
+      tracker.start();
+      // Pre-fix pin (v1.6.0 audit ring-stuffing-dom): this exact stuffing returned true —
+      // synthetic moves laundered approach evidence. Post-fix it must stay false.
+      for (const [dx, dy] of [[14, -8], [-10, 12], [8, 6]]) {
+        vi.advanceTimersByTime(60);
+        listeners.get('pointermove')?.({ type: 'pointermove', isTrusted: false, pointerType: 'mouse', clientX: 100 + dx, clientY: 100 + dy } as unknown as Event);
+      }
+      expect(tracker.hasRecentApproach(100, 100)).toBe(false); // RED pre-fix, GREEN post-fix
+      expect(tracker.snapshotApproachRing(0, 0, Date.now()).length).toBe(0); // ring untouched
+      // lastRaw must not be set by untrusted moves: a click at the stuffed location
+      // still counts as without-approach (pre-fix the fresh synthetic lastRaw exempted it)
+      listeners.get('click')?.({ type: 'click', isTrusted: true, clientX: 100, clientY: 100, detail: 1 } as unknown as Event);
+      expect(tracker.getSummary().clickWithoutApproachCount).toBe(1); // RED pre-fix, GREEN post-fix
+      // Negative control: identical trusted geometry must still satisfy the predicate
+      vi.advanceTimersByTime(700); // leave the 600ms window behind
+      const emit = (extra: Record<string, unknown>) => {
+        vi.advanceTimersByTime(60);
+        listeners.get('pointermove')?.({ type: 'pointermove', isTrusted: true, pointerType: 'mouse', ...extra } as unknown as Event);
+      };
+      emit({ clientX: 114, clientY: 92 });
+      emit({ clientX: 90, clientY: 112 });
+      emit({ clientX: 108, clientY: 106 });
+      expect(tracker.hasRecentApproach(100, 100)).toBe(true);
+      expect(tracker.snapshotApproachRing(0, 0, Date.now()).length).toBe(3);
+      tracker.stop();
+    } finally {
+      addSpy.mockRestore();
+      rmSpy.mockRestore();
+    }
+  });
+
+  it('scores entropy over the trailing window so a one-shot flood ahead of a robotic tail can no longer dilute it (event-flood fix spec §2.2)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const tracker = createBehaviorTracker();
+    tracker.start();
+    // 24 high-entropy moves (8 directions rotating) + 20 single-direction robotic tail:
+    // pre-fix the 44-entry full ring dilutes H above 0.35; post-fix the trailing
+    // ENTROPY_WINDOW=16 entries are all tail -> H = 0 -> bh.low_pointer_entropy zone.
+    const dirs: Array<[number, number]> = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+    for (let i = 0; i < 24; i++) {
+      vi.advanceTimersByTime(60);
+      const [ux, uy] = dirs[i % 8];
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 200 + i * 2 * ux, clientY: 200 + i * 2 * uy }));
+    }
+    for (let i = 0; i < 20; i++) {
+      vi.advanceTimersByTime(60);
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 300 + i * 10, clientY: 300 }));
+    }
+    expect(tracker.getSummary().pointerEntropy).toBeLessThan(0.35); // RED pre-fix, GREEN post-fix
+    tracker.reset();
+    // Degenerate: short ring (<= ENTROPY_WINDOW) keeps today's full-ring semantics
+    for (const [clientX, clientY] of [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0], [15, -15]]) {
+      vi.advanceTimersByTime(60);
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX, clientY }));
+    }
+    expect(tracker.getSummary().pointerEntropy).toBeGreaterThan(1);
+    tracker.stop();
+  });
+
   it('does not falsely penalize desktop users who hover a button, pause >350ms to read, then click it', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
@@ -286,36 +372,44 @@ describe('behavior/tracker', () => {
       ({ left: 100, top: 100, width: 120, height: 40, right: 220, bottom: 140, x: 100, y: 100, toJSON: () => ({}) }) as DOMRect;
     document.body.appendChild(btn);
 
-    const tracker = createBehaviorTracker();
-    tracker.start();
+    const listeners = new Map<string, (ev: Event) => void>();
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, fn) => {
+      listeners.set(String(type), fn as (ev: Event) => void);
+    });
+    const rmSpy = vi.spyOn(window, 'removeEventListener').mockImplementation(() => {});
 
-    // User smoothly moves onto button at (142, 118)
-    for (let i = 0; i < 5; i++) {
-      vi.advanceTimersByTime(20);
-      const ev = new MouseEvent('pointermove', { bubbles: true, clientX: 118 + i * 6, clientY: 118 });
-      Object.defineProperty(ev, 'movementX', { value: 6 });
-      Object.defineProperty(ev, 'movementY', { value: 0 });
-      window.dispatchEvent(ev);
+    try {
+      const tracker = createBehaviorTracker();
+      tracker.start();
+
+      // User smoothly moves onto button at (142, 118)
+      for (let i = 0; i < 5; i++) {
+        vi.advanceTimersByTime(20);
+        listeners.get('pointermove')?.({ type: 'pointermove', isTrusted: true, pointerType: 'mouse', clientX: 118 + i * 6, clientY: 118, movementX: 6, movementY: 0 } as unknown as Event);
+      }
+      // User pauses 650ms reading confirmation copy without moving the mouse, then clicks (142, 118)
+      vi.advanceTimersByTime(650);
+      listeners.get('click')?.({ type: 'click', isTrusted: true, target: btn, clientX: 142, clientY: 118, detail: 1 } as unknown as Event);
+
+      // Repeat on a second read-then-click
+      vi.advanceTimersByTime(900);
+      listeners.get('click')?.({ type: 'click', isTrusted: true, target: btn, clientX: 144, clientY: 119, detail: 1 } as unknown as Event);
+
+      const summary = tracker.getSummary();
+      expect(summary.clicks).toBe(2);
+      expect(summary.clickWithoutApproachCount).toBe(0);
+      expect(summary.teleportCount).toBe(0);
+
+      // Clicking far away after >350ms pause without moving there MUST still count as clickWithoutApproach
+      vi.advanceTimersByTime(500);
+      listeners.get('click')?.({ type: 'click', isTrusted: true, target: btn, clientX: 600, clientY: 500, detail: 1 } as unknown as Event);
+      expect(tracker.getSummary().clickWithoutApproachCount).toBe(1);
+
+      tracker.stop();
+    } finally {
+      addSpy.mockRestore();
+      rmSpy.mockRestore();
     }
-    // User pauses 650ms reading confirmation copy without moving the mouse, then clicks (142, 118)
-    vi.advanceTimersByTime(650);
-    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 142, clientY: 118, detail: 1 }));
-
-    // Repeat on a second read-then-click
-    vi.advanceTimersByTime(900);
-    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 144, clientY: 119, detail: 1 }));
-
-    const summary = tracker.getSummary();
-    expect(summary.clicks).toBe(2);
-    expect(summary.clickWithoutApproachCount).toBe(0);
-    expect(summary.teleportCount).toBe(0);
-
-    // Clicking far away after >350ms pause without moving there MUST still count as clickWithoutApproach
-    vi.advanceTimersByTime(500);
-    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 600, clientY: 500, detail: 1 }));
-    expect(tracker.getSummary().clickWithoutApproachCount).toBe(1);
-
-    tracker.stop();
     btn.remove();
   });
 
@@ -323,74 +417,86 @@ describe('behavior/tracker', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
 
-    const tracker = createBehaviorTracker();
-    tracker.start();
+    const listeners = new Map<string, (ev: Event) => void>();
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, fn) => {
+      listeners.set(String(type), fn as (ev: Event) => void);
+    });
+    const rmSpy = vi.spyOn(window, 'removeEventListener').mockImplementation(() => {});
 
-    const m1 = new MouseEvent('pointermove', { bubbles: true, clientX: 80, clientY: 80 });
-    Object.defineProperty(m1, 'movementX', { value: 4 });
-    Object.defineProperty(m1, 'movementY', { value: 2 });
-    window.dispatchEvent(m1);
+    try {
+      const tracker = createBehaviorTracker();
+      tracker.start();
 
-    // Instantaneous OS cursor warp (+720px in 10ms) with OS-populated movementX/Y
-    vi.advanceTimersByTime(10);
-    const warp = new MouseEvent('pointermove', { bubbles: true, clientX: 800, clientY: 500 });
-    Object.defineProperty(warp, 'movementX', { value: 720 });
-    Object.defineProperty(warp, 'movementY', { value: 420 });
-    window.dispatchEvent(warp);
+      listeners.get('pointermove')?.({ type: 'pointermove', isTrusted: true, pointerType: 'mouse', clientX: 80, clientY: 80, movementX: 4, movementY: 2 } as unknown as Event);
 
-    vi.advanceTimersByTime(15);
-    window.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 800, clientY: 500, detail: 1 }));
+      // Instantaneous OS cursor warp (+720px in 10ms) with OS-populated movementX/Y
+      vi.advanceTimersByTime(10);
+      listeners.get('pointermove')?.({ type: 'pointermove', isTrusted: true, pointerType: 'mouse', clientX: 800, clientY: 500, movementX: 720, movementY: 420 } as unknown as Event);
 
-    const summary = tracker.getSummary();
-    expect(summary.teleportCount).toBeGreaterThanOrEqual(1);
-    tracker.stop();
+      vi.advanceTimersByTime(15);
+      listeners.get('click')?.({ type: 'click', isTrusted: true, clientX: 800, clientY: 500, detail: 1 } as unknown as Event);
+
+      const summary = tracker.getSummary();
+      expect(summary.teleportCount).toBeGreaterThanOrEqual(1);
+      tracker.stop();
+    } finally {
+      addSpy.mockRestore();
+      rmSpy.mockRestore();
+    }
   });
 
   it('detects untrusted plain Event("input") form fills, programmatic scroll without wheel/key/touch/pointer, and coalesced/hover-dwell stats while preserving INV-21', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
 
-    const tracker = createBehaviorTracker();
-    tracker.start();
+    const listeners = new Map<string, (ev: Event) => void>();
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, fn) => {
+      listeners.set(String(type), fn as (ev: Event) => void);
+    });
+    const rmSpy = vi.spyOn(window, 'removeEventListener').mockImplementation(() => {});
 
-    // 1. Programmatic React/DOM value injection dispatching plain Event('input') without inputType
-    window.dispatchEvent(new Event('input', { bubbles: true }));
-    window.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(tracker.getSummary().syntheticInputCount).toBe(2);
+    try {
+      const tracker = createBehaviorTracker();
+      tracker.start();
 
-    // 2. Programmatic scroll loop with zero wheel/touch/keydown/pointerdown
-    for (let i = 0; i < 6; i++) {
+      // 1. Programmatic React/DOM value injection dispatching plain Event('input') without inputType
+      listeners.get('input')?.({ type: 'input' } as unknown as Event);
+      listeners.get('input')?.({ type: 'input' } as unknown as Event);
+      expect(tracker.getSummary().syntheticInputCount).toBe(2);
+
+      // 2. Programmatic scroll loop with zero wheel/touch/keydown/pointerdown
+      for (let i = 0; i < 6; i++) {
+        vi.advanceTimersByTime(60);
+        listeners.get('scroll')?.({ type: 'scroll' } as unknown as Event);
+      }
+      expect(tracker.getSummary().programmaticScrollCount).toBe(6);
+
+      // Human wheel-driven scroll MUST NOT increment programmaticScrollCount
       vi.advanceTimersByTime(60);
-      window.dispatchEvent(new Event('scroll'));
+      listeners.get('wheel')?.({ type: 'wheel' } as unknown as Event);
+      vi.advanceTimersByTime(10);
+      listeners.get('scroll')?.({ type: 'scroll' } as unknown as Event);
+      expect(tracker.getSummary().wheelEvents).toBe(1);
+      expect(tracker.getSummary().programmaticScrollCount).toBe(6);
+
+      // 3. Coalesced high-frequency pointermove & instant hover-dwell clicks
+      for (let i = 0; i < 3; i++) {
+        vi.advanceTimersByTime(100);
+        listeners.get('pointermove')?.({ type: 'pointermove', isTrusted: true, pointerType: 'mouse', clientX: 200 + i * 80, clientY: 150, movementX: 8, movementY: 0, getCoalescedEvents: () => [{}, {}] } as unknown as Event);
+        vi.advanceTimersByTime(2);
+        listeners.get('click')?.({ type: 'click', isTrusted: true, clientX: 200 + i * 80, clientY: 150, detail: 1 } as unknown as Event);
+      }
+
+      const s = tracker.getSummary();
+      expect(s.coalescedMoveCount).toBe(3);
+      expect(s.hoverDwellSamples).toBe(3);
+      expect(s.avgHoverDwellMs).toBeLessThanOrEqual(10);
+      // INV-21 conservation strictly intact
+      expect(s.totalEvents).toBe(s.pointerMoves + s.clicks + s.keyPresses + s.scrolls + s.visibilityChanges);
+      tracker.stop();
+    } finally {
+      addSpy.mockRestore();
+      rmSpy.mockRestore();
     }
-    expect(tracker.getSummary().programmaticScrollCount).toBe(6);
-
-    // Human wheel-driven scroll MUST NOT increment programmaticScrollCount
-    vi.advanceTimersByTime(60);
-    window.dispatchEvent(new Event('wheel'));
-    vi.advanceTimersByTime(10);
-    window.dispatchEvent(new Event('scroll'));
-    expect(tracker.getSummary().wheelEvents).toBe(1);
-    expect(tracker.getSummary().programmaticScrollCount).toBe(6);
-
-    // 3. Coalesced high-frequency pointermove & instant hover-dwell clicks
-    for (let i = 0; i < 3; i++) {
-      vi.advanceTimersByTime(100);
-      const pm = new MouseEvent('pointermove', { bubbles: true, clientX: 200 + i * 80, clientY: 150 });
-      Object.defineProperty(pm, 'movementX', { value: 8 });
-      Object.defineProperty(pm, 'movementY', { value: 0 });
-      Object.defineProperty(pm, 'getCoalescedEvents', { value: () => [{}, {}] });
-      window.dispatchEvent(pm);
-      vi.advanceTimersByTime(2);
-      window.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 200 + i * 80, clientY: 150, detail: 1 }));
-    }
-
-    const s = tracker.getSummary();
-    expect(s.coalescedMoveCount).toBe(3);
-    expect(s.hoverDwellSamples).toBe(3);
-    expect(s.avgHoverDwellMs).toBeLessThanOrEqual(10);
-    // INV-21 conservation strictly intact
-    expect(s.totalEvents).toBe(s.pointerMoves + s.clicks + s.keyPresses + s.scrolls + s.visibilityChanges);
-    tracker.stop();
   });
 });

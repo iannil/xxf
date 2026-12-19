@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRiskSDK, verifyRiskHeaders } from '../src/sdk';
 import { FORGE_KEY, makeForgedHeaders } from './forge';
 
@@ -44,21 +44,31 @@ describe('laundering matrix — approach evidence (sl.no_approach)', () => {
   });
 
   it('CAUGHT (e2e): a real jsdom approach fills the ring and the report carries evidence', async () => {
-    const sdk = createRiskSDK({
-      appKey: 'ring-e2e', profile: 'production', secretKey: FORGE_KEY,
-      autoMountFacade: false, persistUid: false, asyncTimeoutMs: 50
-    }).init(); // init() 内部 tracker.reset(); tracker.start()(engine.ts),无需手动启停
-    for (const [x, y] of [[180, 290], [195, 298], [205, 302]]) {
-      window.dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y }));
+    const listeners = new Map<string, (ev: Event) => void>();
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, fn) => {
+      listeners.set(String(type), fn as (ev: Event) => void);
+    });
+    const rmSpy = vi.spyOn(window, 'removeEventListener').mockImplementation(() => {});
+    try {
+      const sdk = createRiskSDK({
+        appKey: 'ring-e2e', profile: 'production', secretKey: FORGE_KEY,
+        autoMountFacade: false, persistUid: false, asyncTimeoutMs: 50
+      }).init(); // init() 内部 tracker.reset(); tracker.start()(engine.ts),无需手动启停
+      for (const [x, y] of [[180, 290], [195, 298], [205, 302]]) {
+        listeners.get('pointermove')?.({ type: 'pointermove', isTrusted: true, pointerType: 'mouse', clientX: x, clientY: y } as unknown as Event);
+      }
+      const s = sdk.createSliderSession(200);
+      s.start(205, 302, 1000, 'mouse');
+      s.move(210, 303, 1020, 5, 1);
+      s.move(230, 305, 1044, 20, 2);
+      const report = s.end(230, 305, 1100);
+      await sdk.destroy();
+      expect(Array.isArray(report.approachRing)).toBe(true);
+      expect(report.approachRing!.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      addSpy.mockRestore();
+      rmSpy.mockRestore();
     }
-    const s = sdk.createSliderSession(200);
-    s.start(205, 302, 1000, 'mouse');
-    s.move(210, 303, 1020, 5, 1);
-    s.move(230, 305, 1044, 20, 2);
-    const report = s.end(230, 305, 1100);
-    await sdk.destroy();
-    expect(Array.isArray(report.approachRing)).toBe(true);
-    expect(report.approachRing!.length).toBeGreaterThanOrEqual(2);
   });
 });
 
