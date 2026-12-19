@@ -3,3 +3,4 @@ dist/
 coverage/
 .xxf-cache/
 .DS_Store
+.agents/
