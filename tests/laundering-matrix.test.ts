@@ -84,3 +84,60 @@ describe('laundering matrix — zero-movement evidence (sl.zero_movement)', () =
     expect(res.verdict?.codes).not.toContain('sl.zero_movement');
   });
 });
+
+describe('laundering matrix — bounded & accepted trust boundaries (pinned current behavior)', () => {
+  it('BOUNDED: humanScore inflation within the +28 band stays valid', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: jitteryTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 85, dtCv: 0.25
+    }, '7'.repeat(32));
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(true); // server ~60, diff 25 <= 28: deliberate slack, pinned
+  });
+
+  it('CAUGHT: humanScore inflation beyond the band fails structurally', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: jitteryTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 89, dtCv: 0.25
+    }, '8'.repeat(32));
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(false);
+    expect(res.error).toMatch(/inflated/i);
+  });
+
+  it('ACCEPTED: cleared BehaviorSummary is trusted (raw events exceed the token budget)', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: jitteryTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 55, dtCv: 0.25
+    }, '9'.repeat(32), { bh: {} }); // 篡改客户端清空行为摘要 → 服务端照收
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.verdict?.codes).not.toContain('bh.cursor_teleport');
+    // ACCEPTED rationale: 原始事件流远超 token 预算;客户端 tracker + 服务端 slider 重导
+    // 的分层已覆盖主要画像。洗白行为摘要需主动篡改客户端,属不可约信任(见 spec §3)。
+  });
+
+  it('CAUGHT (existing): distance mismatch still fails', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: uniformTrail, distanceX: 260, targetDistance: 186, completed: false,
+      humanScore: 35, dtCv: 0.25
+    }, 'a'.repeat(32));
+    const res = await verifyRiskHeaders(headers, FORGE_KEY);
+    expect(res.valid).toBe(false);
+    expect(res.error).toMatch(/distance mismatch/i);
+  });
+
+  it('CAUGHT (existing): nonce replay still fails', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: jitteryTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 55, dtCv: 0.25
+    }, 'b'.repeat(32));
+    const seen = new Set<string>();
+    const consume = async (nc: string) => (seen.has(nc) ? false : (seen.add(nc), true));
+    const first = await verifyRiskHeaders(headers, FORGE_KEY, { consumeNonce: consume });
+    expect(first.valid).toBe(true);
+    const replay = await verifyRiskHeaders(headers, FORGE_KEY, { consumeNonce: consume });
+    expect(replay.valid).toBe(false);
+    expect(replay.error).toMatch(/Replayed/i);
+  });
+});
