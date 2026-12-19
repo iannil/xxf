@@ -13,6 +13,13 @@ import {
 import { crc32 } from './hash';
 
 export const DEFAULT_MAX_TOKEN_BYTES = 16_384;
+let defaultKeyWarned = false;
+const warnIfDefaultKey = (secretKey: SecretKeyInput): void => {
+  if (!defaultKeyWarned && secretKey === DEFAULT_SECRET_KEY) {
+    defaultKeyWarned = true;
+    console.warn('[xxf] Verifying with the default secretKey: tokens are forgeable by anyone. Configure a custom secretKey (README production P0 section).');
+  }
+};
 const PREFIXES = Object.entries(KIND_TO_PREFIX) as Array<[TokenKind, string]>;
 type VerifiedBase<T> =
   | { ok: false; result: DecodedToken<T> }
@@ -47,6 +54,7 @@ function verifyBase<T>(
   >
 ): VerifiedBase<T> {
   const err = (error: string, extra: Partial<DecodedToken<T>> = {}): VerifiedBase<T> => ({ ok: false, result: { valid: false, ...extra, error } });
+  warnIfDefaultKey(secretKey);
   if (typeof token !== 'string' || !token.trim()) return err('Empty or non-string token');
   const maxBytes = typeof options.maxTokenBytes === 'number' && options.maxTokenBytes > 0 ? options.maxTokenBytes : DEFAULT_MAX_TOKEN_BYTES;
   if (token.length > maxBytes) return err(`Token exceeds maximum allowed size (${maxBytes} bytes)`);

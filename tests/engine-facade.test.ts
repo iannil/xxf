@@ -464,4 +464,35 @@ describe('RiskEngine + XXF global facade', () => {
     debugSpy.mockRestore();
     await sdk.destroy();
   });
+
+  describe('default-secretKey P0 warnings', () => {
+    it('warns on lab profile with absent or built-in default secretKey; stays silent for custom key and prod profile', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const sdks: Array<{ destroy(): Promise<void> }> = [];
+      try {
+        const s1 = createRiskSDK({ appKey: 'warn-absent', asyncTimeoutMs: 50, autoMountFacade: false, persistUid: false }).init();
+        sdks.push(s1);
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(String(warnSpy.mock.calls[0][0])).toMatch(/default secretKey/i);
+        warnSpy.mockClear();
+
+        const s2 = createRiskSDK({ appKey: 'warn-explicit-default', secretKey: 'xxf::xiaoxuanfeng-risk-sdk::v1::k9x3', asyncTimeoutMs: 50, autoMountFacade: false, persistUid: false }).init();
+        sdks.push(s2);
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        warnSpy.mockClear();
+
+        const s3 = createRiskSDK({ appKey: 'warn-custom', secretKey: 'truly-custom-key', asyncTimeoutMs: 50, autoMountFacade: false, persistUid: false }).init();
+        sdks.push(s3);
+        expect(warnSpy).not.toHaveBeenCalled();
+        warnSpy.mockClear();
+
+        const s4 = createRiskSDK({ appKey: 'warn-prod-custom', profile: 'production', secretKey: 'prod-custom-key', asyncTimeoutMs: 50, autoMountFacade: false, persistUid: false }).init();
+        sdks.push(s4);
+        expect(warnSpy).not.toHaveBeenCalled();
+      } finally {
+        warnSpy.mockRestore();
+        for (const s of sdks.reverse()) await s.destroy().catch(() => {});
+      }
+    });
+  });
 });

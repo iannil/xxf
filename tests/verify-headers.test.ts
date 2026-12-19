@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   compareFingerprints,
   createRiskSDK,
@@ -424,5 +424,24 @@ describe('dtCv-gated uniform-dt suppression on downsampled trails (>=32pt evasio
     expect(res.valid).toBe(true);
     expect(res.serverSliderReport?.anomalies).not.toContain('uniform-dt-cadence');
     expect(res.verdict?.codes).not.toContain('sl.uniform_dt');
+  });
+});
+
+describe('default-secretKey decoder warning', () => {
+  it('warns exactly once (module-level once-flag) when verifying with the built-in default secretKey', async () => {
+    vi.resetModules();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const dec = await import('../src/sdk/crypto/decoder');
+      const cod = await import('../src/sdk/crypto/codec');
+      const tok = cod.encodeToken('XXF', { v: 1, ts: Date.now(), nc: 'a'.repeat(32) });
+      dec.decodeToken(tok);
+      dec.decodeToken(tok, cod.DEFAULT_SECRET_KEY);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(String(warnSpy.mock.calls[0][0])).toMatch(/default secretKey/i);
+    } finally {
+      warnSpy.mockRestore();
+      vi.resetModules();
+    }
   });
 });

@@ -39,6 +39,9 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
   if (isProd && !options.allowDefaultSecret && (!options.secretKey || options.secretKey === DEFAULT_SECRET_KEY)) {
     throw new Error('XXF production profile requires an explicit non-default secretKey (or set allowDefaultSecret: true)');
   }
+  if (!isProd && (!options.secretKey || options.secretKey === DEFAULT_SECRET_KEY)) {
+    console.warn('[xxf] Using the default secretKey: tokens are forgeable by anyone with the public bundle. Configure a custom secretKey and verify server-side (README production P0 section).');
+  }
   const consent = options.consent ?? true;
   const disabled = new Set<CollectorId>(options.disabledCollectors ?? []);
   const nonBlocking = new Set<CollectorId>(options.nonBlockingCollectors ?? []);
