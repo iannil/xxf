@@ -34,7 +34,7 @@ if (ev.isTrusted) pushCap(approachRing, 24, (lastRaw = { x, y, t: now }));
 两轮 calibrate,输出码须两轮一致;与 v1.6.0 锁码逐场景对比:
 
 - `ring-stuffing-dom`:预期 `sl.no_approach` 回归 → forbiddenCodes 翻红(传感器生效)→ spec 翻**闭合态**:requiredCodes `['bh.untrusted_events','bh.zero_movement','sl.zero_movement','sl.no_approach']`,删 forbiddenCodes;注释更新净账(洞洗不动,residuals 85 + no_approach 15 全额)。
-- `entropy-dilution`:预期 `bh.low_pointer_entropy` 回归 → forbiddenCodePrefixes 翻红 → spec 翻闭合态:requiredCodes 按实测(entropy 码 + 可能的 `sl.no_approach`,实测锁);**若尾窗边界混入灌料对致 H ≥ 0.35 不翻红** → 预注册降档:N 16 → 12 → 10,逐档重校准(两轮一致才可锁);N=10 仍不翻红 → STOP 上报(机制失效,重新设计)。
+- `entropy-dilution`(**仪器修订,规划期实测分析发现**):v1.6.0 尾段为机械滑块拖动(±2px 交替 y → 双 bin 角熵 ≈ 1.0),该尾段在任何窗口配置下都不携带 `bh.low_pointer_entropy`(无灌料基线 slider-evasion 亦无熵码)——尾窗传感器无法在其上复燃;v1.6.0 的 −15 洞账是相对 computer-use 基线的归因而非该尾段自身。修订:尾段改为 computer-use 式低熵扫尾(24 move × 60ms 单向 8px),非灌料时携带该码 → 预期 `bh.low_pointer_entropy` 回归 → 翻闭合态(requiredCodes `['bh.low_pointer_entropy']`,实测锁);**若尾窗边界混入灌料对致 H ≥ 0.35 不翻红** → 预注册降档:N 16 → 12 → 10,逐档重校准(两轮一致才可锁);N=10 仍不翻红 → STOP 上报(机制失效,重新设计)。THREAT-MODEL 如实记录 v1.6.0 洞账归因口径。
 - `ring-stuffing-cdp`:**必须零变化**(仍零行为码)——同时充当「isTrusted 门不伤 trusted 证据」负控;任何码出现 → STOP。
 - `flood-control`:**必须保持清洁**(尾窗全洪泛 = 高熵;FPR 哨兵);出任何行为码 → STOP。
 - 既有 10 场景零回归:尤其 computer-use 仍中 `bh.low_pointer_entropy`(尾窗内无灌料,纯机械流)、humanized 两场景 codes 不变、slider-evasion / touch-drag / synthetic-tap 码不变。
@@ -45,7 +45,7 @@ if (ev.isTrusted) pushCap(approachRing, 24, (lastRaw = { x, y, t: now }));
 - untrusted `pointermove` 不入 `approachRing`、不改写 `lastRaw`;trusted 照旧(正反两向)。
 - `hasRecentApproach`:合成灌料 + 机械拖动 → false(v1.6.0 前行为为 true 的反向 pin,先红后绿改断言);trusted 接近 + 拖动 → true 不回归。
 - 熵尾窗:构造「高熵前史(>N 项) + 低熵尾」断言低熵命中(≤0.35);「环短于 N」退化等价现状。
-- decoder 快照重导:干净快照谓词正常;伪造 `bh.sl.approachRing` 灌料(laundering-matrix FORGE_KEY 路径)仍按现有 ACCEPTED 盲信边界放行——pin 现状不加码(伪造报告是另一条已接受的边界,与本 arc 源头修复正交)。
+- decoder 快照重导:既有行已双向钉住(laundering-matrix.test.ts:14-23 失败环覆盖真声明、:25-34 通过环维持免责)——本 arc 零 decoder 改动,跑全量断言即可,不加新行(伪造报告是另一条已接受的边界,与本 arc 源头修复正交)。另有四处既有测试依赖 untrusted 合成 move 填环/设 lastRaw(tracker.test.ts:107-147、:149-197、:280-319;laundering-matrix.test.ts:46-62 e2e 行),信任门落地后改为既有 listener 捕获 + `isTrusted: true` 注入模式(tracker.test.ts:241-278 先例)——断言语义零变化,仅事件来源转 trusted。
 
 ## 5. 文档与版本
 
