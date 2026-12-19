@@ -1,8 +1,8 @@
 # XXF 风控 SDK — 密钥管理加固（默认密钥 P0 门槛 + 会话派生密钥）设计
 
 - 日期:2026-12-19
-- 状态:已批准(对话内设计确认;第九轮,用户选定方案 A「确定性派生 + 应用侧发 key,client 零改动」;③真机 touch FPR 与④混淆档位另立小 arc,不在本 spec)
-- 影响面:`src/sdk/core/engine.ts`(警告)、`src/sdk/crypto/decoder.ts`(once 警告 + parseSessionKid + issueSessionKey 实现 + deriveSession 选项;decoder 仅进 server bundle,不膨胀 client 体积)、`src/sdk/server.ts`(issueSessionKey 转导出)、README ×2、THREAT-MODEL.md、package.json;**codec.ts / tracker / risk / 红队场景 / token 线格式零改动**
+- 状态:已批准(对话内设计确认;第九轮,用户选定方案 A「确定性派生 + 应用侧发 key」;③真机 touch FPR 与④混淆档位另立小 arc,不在本 spec)。**规划期修正(用户裁定修法 1)**:kid 仅存于加密 payload 而 MAC 校验先于解密,「从 token kid 重导」不可达——改走 xxf-kid 明文头(§4),「client 零改动」收窄为「用 engine helper 的应用零改动」
+- 影响面:`src/sdk/core/engine.ts`(警告 + 组头附带 xxf-kid)、`src/sdk/crypto/decoder.ts`(once 警告 + parseSessionKid + deriveSessionKey + issueSessionKey 实现 + verifyRiskHeaders deriveSession 选项;decoder 仅进 server bundle,不膨胀 client 体积)、`src/sdk/types.ts`(SessionKey 类型 + CompactRiskHeaders 可选 xxf-kid + VerifyRiskHeadersOptions.deriveSession)、`src/sdk/server.ts`(转导出)、README ×2、THREAT-MODEL.md、package.json;**codec.ts / tracker / risk / 红队场景 / token 包线格式零改动**(header 信封 +1 可选头为传输层增量,包结构不动)
 - 前置:v1.8.0,PINNED HOLE 清零;生产就绪审计硬清单四项中①②落本 arc。审计结论:token MAC = HMAC(secretKey, …) 而 encodeToken 在客户端执行、DEFAULT_SECRET_KEY 公开导出 → token 是**防篡改**不是**防伪造**;prod 档已有硬闸(engine.ts:39-41)但 lab 档静默落回默认密钥(:45),服务端 decoder 默认参数同为 DEFAULT。
 
 ## 1. 问题陈述
@@ -30,14 +30,18 @@ issueSessionKey({ serverSecret, appKey, nc, windowMs = 1_800_000, now = Date.now
 - `sessionKey = hex(hmacSha256(utf8Encode(serverSecret), utf8Encode('xxf-session-v1:' + appKey + ':' + windowStart + ':' + nc)))`——hmacSha256 为全长 HMAC-SHA256(32 字节,hash.ts:45;截断只发生在 computeTokenMac 调用点),hex 后 64 字符,满足 SecretKeyInput string 分支。
 - `kid = base64UrlEncode(utf8Encode(appKey)) + '.' + windowStart + '.' + base64UrlEncode(utf8Encode(nc))`——三段各自编码,appKey 含 `.`、unicode、空串均不破解析(base64UrlEncode 为 codec.ts 既有导出;utf8Encode 如未导出则同文件补导出,零新逻辑)。自描述:服务端凭 kid 即可重导,**零密钥存储**。
 - `nc` 由应用侧生成(README 给 `crypto.getRandomValues` 16 字节 hex 示例);同窗不同 nc → 不同 key → 按 kid 限流粒度。
+- 同时导出纯函数 `parseSessionKid(kid)` 与 `deriveSessionKey(serverSecret, kid)`(重导;供不走 header 信封的独立 decodeToken 调用方组合使用,窗活动性由调用方按 parseSessionKid 结果自行比较,文档给一行示例)。
 - 只导出纯函数,不发 HTTP 服务器;发 key 端点契约(请求/响应/验签失败重发时机)写进 README「生产部署」段。
 
-## 4. ② decoder 派生校验(纯增量)
+## 4. ② 派生校验(xxf-kid 明文头,规划期修正)
 
-- 新增 `parseSessionKid(kid): { appKey, windowStart, nc } | null`:三段 b64url 解码;段数/格式不符返回 null。
-- `verifyRiskHeaders` / `decodeToken` / `decodeTokenAsync` options 新增可选 `deriveSession?: { serverSecret: string; windowMs?: number; skewMs?: number }`(windowMs 缺省 1_800_000,skewMs 缺省 300_000):从 token `kid` 重导 sessionKey → 走既有 `verifyBase`;当前时间在 `[windowStart − skewMs, windowStart + windowMs + skewMs]` 之外 → invalid + 明确失败原因(kid 非 session 形状同理)。
+**鸡生蛋问题**(规划期核实):kid 仅存于加密 payload(engine.ts:114/:141/:153 写入),而 MAC 校验先于解密(decoder.ts:75-83),包明文区只有 version/kindByte/salt(codec.ts:104)——服务端不先拿到 kid 无法重导密钥。修法(用户裁定):kid 走传输层明文头,**包线格式零改动**。
+
+- engine 组头:`getCompactHeaders` / `attachHeaders`(engine.ts:160-182)在 keyId 已设时附带 `'xxf-kid': keyId`——用 helper 的应用零改动,手拼头的应用按文档加一行;`CompactRiskHeaders` 类型加可选 `xxf-kid`。
+- decoder 新增 `parseSessionKid(kid): { appKey, windowStart, nc } | null`(三段 b64url 解码,段数/字符/数字格式不符返回 null)与 `deriveSessionKey(serverSecret, kid): string`(重导,格式不符 throw)。
+- `verifyRiskHeaders` options 新增可选 `deriveSession?: { serverSecret: string; windowMs?: number; skewMs?: number }`(缺省 windowMs 1_800_000 / skewMs 300_000):读 `xxf-kid` 头(并入既有重复头检查)→ `deriveSessionKey` 重导 → 以 `{ [kid]: sessionKey }` 形态作内部 secretKey 传入三个 token 校验——**decoder.ts:92-94 既有 rec.kid ↔ keyId 交叉校验自动闭合明文头↔密文 kid 绑定**(明文头指向他人 kid → keyId mismatch 拒收);窗口出界(`now ∉ [windowStart − skewMs, windowStart + windowMs + skewMs]`,`now = options.nowMs ?? Date.now()`)→ 整体 invalid + 明确失败原因;头缺失/格式不符同理。uid/bh 与 ua 同钥同 kid,派生结果一并传入。
 - **纯增量约束**:不传 `deriveSession` 时既有路径行为逐字节不变;既有 verify-headers 测试(20.8K)为回归网。
-- round-trip 单测:issue → `createRiskSDK({ secretKey: sessionKey, keyId: kid, profile: 'production' })` → encodeToken → verifyRiskHeaders(deriveSession) 全通且 keyId 匹配;过期窗拒收、kid 篡改拒收、skew 边界两侧、恶意 appKey 字符集(`.`/unicode/空串/超长)、同窗异 nc 异 key。
+- round-trip 单测:issue → `createRiskSDK({ secretKey: sessionKey, keyId: kid, profile: 'production' })` → `getRiskHeaders()` → `verifyRiskHeaders(headers, { deriveSession })` 全通且 keyId 匹配;过期窗拒收、kid 头指向他人 session(keyId mismatch)拒收、缺 xxf-kid 头拒收、kid 头与密文不符拒收、skew 边界两侧、恶意 appKey 字符集(`.`/unicode/空串/超长)、同窗异 nc 异 key。
 
 ## 5. 诚实边界(THREAT-MODEL 落地措辞)
 
@@ -46,7 +50,7 @@ issueSessionKey({ serverSecret, appKey, nc, windowMs = 1_800_000, now = Date.now
 ## 6. 文档与版本
 
 - THREAT-MODEL:§5 边界句保留,挂起路线行翻「已落地(v1.9.0,issueSessionKey + deriveSession)」。
-- README ×2:P0 警示段(§2)+「生产部署」会话密钥契约段(§3)+ changelog v1.9.0 + 版本徽章。
+- README ×2:P0 警示段(§2)+「生产部署」会话密钥契约段(§3,含 xxf-kid 头契约:engine helper 自动附带,手拼头应用需自行加 `xxf-kid` 头)+ changelog v1.9.0 + 版本徽章。
 - `package.json` 1.8.0 → 1.9.0;测试计数以 `npm test` 实计为准。
 
 ## 7. 门禁与预注册 STOP
