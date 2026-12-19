@@ -4,11 +4,13 @@
 // docs/superpowers/specs/2026-12-19-xxf-real-device-touch-fpr-design.md.
 //
 // Usage:
-//   npm run fpr:device -- --serial <adb-serial>   # device session
-//   npm run fpr:device -- --smoke                 # no-device pipeline smoke (Playwright/Chromium)
+//   npm run fpr:device -- --serial <adb-serial>        # device session (adb reverse loopback)
+//   npm run fpr:device -- --serial <adb-serial> --lan  # device session over Wi-Fi: binds 0.0.0.0, skips adb reverse (Mi Browser blocks loopback XHR POST)
+//   npm run fpr:device -- --smoke                      # no-device pipeline smoke (Playwright/Chromium)
 //   --append    append to an existing reps.jsonl instead of refusing
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -21,8 +23,30 @@ const PORT = Number(process.env.FPR_PORT || 4190);
 const args = process.argv.slice(2);
 const SMOKE = args.includes('--smoke');
 const APPEND = args.includes('--append');
+const LAN = args.includes('--lan');
 const serialIdx = args.indexOf('--serial');
 const SERIAL = serialIdx !== -1 ? args[serialIdx + 1] : null;
+
+// --lan: serve over Wi-Fi instead of the adb reverse loopback tunnel
+// (Mi Browser blocks loopback XHR POST). Bind all interfaces and point the
+// device at the host's LAN IPv4.
+function lanIPv4() {
+  const ifs = os.networkInterfaces();
+  for (const name of Object.keys(ifs)) {
+    const list = ifs[name] || [];
+    for (const it of list) {
+      if (it && !it.internal && it.family === 'IPv4' && it.address) return it.address;
+    }
+  }
+  return null;
+}
+const LAN_IP = LAN ? lanIPv4() : null;
+if (LAN && !LAN_IP) {
+  console.error('[xxf-fpr] --lan:未找到非 internal 的 IPv4 地址——请确认本机已接入局域网/Wi-Fi');
+  process.exit(1);
+}
+const bindHost = LAN ? '0.0.0.0' : '127.0.0.1';
+const urlHost = LAN ? LAN_IP : '127.0.0.1';
 
 const REPS_FILE = path.join(WS, SMOKE ? 'smoke-reps.jsonl' : 'reps.jsonl');
 const HEADER_FILE = path.join(WS, 'session-header.json');
@@ -259,8 +283,8 @@ if (!SMOKE) {
     console.error('[xxf-fpr] 未发现已授权设备——adb devices 输出:\n' + devs);
     process.exit(1);
   }
-  adb(['reverse', 'tcp:' + PORT, 'tcp:' + PORT]);
-  const url = 'http://127.0.0.1:' + PORT + '/';
+  if (!LAN) adb(['reverse', 'tcp:' + PORT, 'tcp:' + PORT]); // --lan: 无需反向隧道
+  const url = 'http://' + urlHost + ':' + PORT + '/';
   let launched = false;
   try {
     // Resolve the device's BROWSER handler (spec: no hardcoded activity name);
@@ -288,7 +312,7 @@ if (!SMOKE) {
   console.log('[xxf-fpr] smoke 模式:仅本机 ' + PORT + ' 端口,不碰 adb。共 ' + TOTAL_REPS + ' 卡位。');
 }
 
-server.listen(PORT, '127.0.0.1', () => console.log('[xxf-fpr] listening http://127.0.0.1:' + PORT));
+server.listen(PORT, bindHost, () => console.log('[xxf-fpr] listening http://' + urlHost + ':' + PORT));
 process.on('SIGINT', () => {
   try {
     const lines = fs.existsSync(REPS_FILE) ? fs.readFileSync(REPS_FILE, 'utf8').trim().split('\n').filter(Boolean) : [];
