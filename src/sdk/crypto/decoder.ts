@@ -1,4 +1,4 @@
-import { reconstructSliderFromCompactTrail } from '../behavior/slider';
+import { reconstructSliderFromCompactTrail, UNIFORM_DT_CV_THRESHOLD } from '../behavior/slider';
 import { automationMaskToCodes, evaluateRisk, evaluateRiskFromCodes, isRiskReasonCode } from '../core/risk';
 import { bytesToHex, errMsg, readU32BE, timingSafeEqual, toHex8 } from '../core/utils';
 import type {
@@ -314,14 +314,21 @@ export async function verifyRiskHeaders(
           return fail('Slider claims score or completion without compactTrail points');
         }
       } else {
-        // Trails capped at 32 points were downsampled, which smooths adjacent dt jitter via central-limit averaging;
-        // suppress uniform-dt-cadence on downsampled trails to prevent false rejections of 60-240Hz human drags.
+        // Trails capped at 32 points were downsampled, and bucket-mean CV never exceeds raw CV,
+        // so a human 60-240Hz drag (raw dtCv >= UNIFORM_DT_CV_THRESHOLD) can dip below the
+        // threshold purely from averaging: suppress uniform-dt-cadence only in that case.
+        // A raw cadence already uniform (payload dtCv < threshold) is real uniformity — keep the
+        // check strict, closing the >=32-point evasion window where any long trail silenced the
+        // server check outright. Payloads predating dtCv keep the legacy fail-open suppression.
         const isDownsampled = trail.length >= 32;
+        const rawDtCv = bh.sl.dtCv;
+        const dtCadenceArtifact =
+          isDownsampled && (typeof rawDtCv !== 'number' || rawDtCv >= UNIFORM_DT_CV_THRESHOLD);
         serverSliderReport = reconstructSliderFromCompactTrail(
           trail,
           bh.sl.targetDistance,
           8,
-          { approachedBeforeDrag: bh.sl.approachedBeforeDrag, ignoreUniformDt: isDownsampled }
+          { approachedBeforeDrag: bh.sl.approachedBeforeDrag, ignoreUniformDt: dtCadenceArtifact }
         );
         if (Math.abs(serverSliderReport.distanceX - bh.sl.distanceX) > 4) {
           return fail('Slider compactTrail distance mismatch (possible client tampering)');

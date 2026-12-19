@@ -362,3 +362,83 @@ describe('Multi-key rotation, context binding & verifyRiskHeaders', () => {
     await labProdSdk.destroy();
   });
 });
+
+describe('dtCv-gated uniform-dt suppression on downsampled trails (>=32pt evasion fix)', () => {
+  const GATE_KEY = 'uniform-dt-gate-secret';
+
+  // 32 点(降采样形态):均匀 10ms 节奏,31 步 × 6px = 186px,平 y
+  const uniformTrail = Array.from({ length: 32 }, (_, i) => (i === 0 ? [0, 0, 0] : [6, 0, 10]) as [number, number, number]);
+  // 同几何,dt 10/11ms 微抖 → 重建 dtCv ≈ 0.043 < 0.08(未抑制时会触发)
+  const jitteryTrail = Array.from({ length: 32 }, (_, i) => (i === 0 ? [0, 0, 0] : [6, 0, i % 4 === 3 ? 11 : 10]) as [number, number, number]);
+  // 10 点(未降采样):严格路径与 dtCv 无关
+  const shortUniformTrail = Array.from({ length: 10 }, (_, i) => (i === 0 ? [0, 0, 0] : [6, 0, 10]) as [number, number, number]);
+
+  const makeForgedHeaders = async (slOverrides: Record<string, unknown>, nc: string): Promise<Record<string, string>> => {
+    const sdk = createRiskSDK({
+      appKey: 'gate-app', profile: 'production', secretKey: GATE_KEY,
+      autoMountFacade: false, persistUid: false, asyncTimeoutMs: 50
+    }).init();
+    const headers = sdk.getRiskHeaders('checkout');
+    const decBh = decodeToken<Record<string, unknown>>(headers['xxf-bh'], GATE_KEY);
+    const forgedBh = encodeToken('BH', {
+      ...decBh.payload!, nc,
+      sl: { anomalies: [], approachedBeforeDrag: true, ...((decBh.payload!.sl as Record<string, unknown>) ?? {}), ...slOverrides }
+    }, GATE_KEY);
+    await sdk.destroy();
+    return { 'xxf-ua': headers['xxf-ua'], 'xxf-bh': forgedBh };
+  };
+
+  it('#1 fires uniform-dt when raw dtCv < 0.08 even on a 32-point downsampled trail (evasion closed)', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: uniformTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 35, dtCv: 0.02
+    }, '1'.repeat(32));
+    const res = await verifyRiskHeaders(headers, GATE_KEY);
+    expect(res.valid).toBe(true); // 结构检查全过:均匀性是分数级信号,不是结构性矛盾
+    expect(res.serverSliderReport?.anomalies).toContain('uniform-dt-cadence');
+    expect(res.verdict?.codes).toContain('sl.uniform_dt');
+  });
+
+  it('#2 does NOT fire when raw dtCv >= 0.08 on a downsampled-looking trail (human FP guard, regression)', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: jitteryTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 55, dtCv: 0.25
+    }, '2'.repeat(32));
+    const res = await verifyRiskHeaders(headers, GATE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.serverSliderReport?.anomalies).not.toContain('uniform-dt-cadence');
+    expect(res.verdict?.codes).not.toContain('sl.uniform_dt');
+  });
+
+  it('#3 keeps legacy fail-open suppression when payload predates dtCv (missing field)', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: uniformTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 35, dtCv: undefined
+    }, '3'.repeat(32));
+    const res = await verifyRiskHeaders(headers, GATE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.serverSliderReport?.anomalies).not.toContain('uniform-dt-cadence');
+  });
+
+  it('#4 keeps the strict path for short (<32) trails regardless of dtCv', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: shortUniformTrail, distanceX: 54, targetDistance: 54, completed: false,
+      humanScore: 20, dtCv: 0.25
+    }, '4'.repeat(32));
+    const res = await verifyRiskHeaders(headers, GATE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.serverSliderReport?.anomalies).toContain('uniform-dt-cadence');
+    expect(res.verdict?.codes).toContain('sl.uniform_dt');
+  });
+
+  it('#5 aligns the boundary: raw dtCv exactly 0.08 suppresses (client fires strictly below 0.08)', async () => {
+    const headers = await makeForgedHeaders({
+      compactTrail: uniformTrail, distanceX: 186, targetDistance: 186, completed: false,
+      humanScore: 35, dtCv: 0.08
+    }, '5'.repeat(32));
+    const res = await verifyRiskHeaders(headers, GATE_KEY);
+    expect(res.valid).toBe(true);
+    expect(res.serverSliderReport?.anomalies).not.toContain('uniform-dt-cadence');
+    expect(res.verdict?.codes).not.toContain('sl.uniform_dt');
+  });
+});
