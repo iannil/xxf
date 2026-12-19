@@ -57,16 +57,20 @@ function humanSlider() {
 }
 
 function humanTouchSlider() {
-  // Real-device touch form: compositor-cadence dt (16.7ms, integer-rounded — dtCv ≈0.03),
-  // eased X, single-hump bezier Y, NO movement flags (touch has none). Post-v1.5.0 this must
-  // score clean: uniform-dt is mouse-only; the geometry here is human-form.
+  // Real-device touch form: compositor-cadence dt (16.7ms, integer-rounded — measured
+  // dtCv = 0.0267 on the built bundle), eased X, single-hump bezier Y, NO movement flags
+  // (touch has none). Release point is t=1485 so dt = 17ms stays uniform-cadence-consistent
+  // (t=1470 gave dt=2ms → dtCv 0.1679 > 0.08, OUTSIDE the uniform-dt FP zone — review
+  // Important #1). Post-v1.5.0 this must score clean: uniform-dt is mouse-only; the
+  // geometry here is human-form; with isTouch absent the same trail fires
+  // uniform-dt-cadence (measured), so the row is a real regression sensor for the gate.
   const pts = [{ x: 10, y: 40, t: 1000 }];
   for (let i = 1; i <= 28; i++) {
     const p = i / 28;
     const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
     pts.push({ x: 10 + eased * 210, y: 40 + Math.sin(p * Math.PI) * 3.5, t: 1000 + Math.round(i * 16.7) });
   }
-  pts.push({ x: 220, y: 41, t: 1470 });
+  pts.push({ x: 220, y: 41, t: 1485 });
   return analyzeSliderTrajectory(pts, 210, 8, { approachedBeforeDrag: true, isTouch: true });
 }
 
