@@ -47,7 +47,7 @@
 
 - BOUNDED 残余:伪造 dtCv ≥ 0.08 / 伪造过谓词环(需主动合成自洽数据,成本高于翻转布尔)。
 - 灌料修复落地(v1.7.0 收口):两候选修复均已实现——approachRing / lastRaw 喂入加 `ev.isTrusted` 门(tracker.ts:59;tracker 自身 `isRecentTouch` / `lastTouchTs` 信任门同款先例)+ pointerEntropy 尾窗截尾(`ENTROPY_WINDOW=16`);`ring-stuffing-dom` / `entropy-dilution` 两洞按预测复燃传感器并翻红闭合(结局见 T2 矩阵:dom 通道证据交换 85→70 如实记账,entropy −15 归因修正为相对 computer-use 基线)。同轮仪器重剖面一次(家规先例:`v1.4.0` touch-drag-slider dtFn):computer-use 拖段 dt 16→60ms,使尾窗熵由 5 发/2 失的边际 flake 变为确定性命中,并确定性连带命中 `sl.uniform_dt` + `sl.synthetic_trail`(未钉 extras,分数饱和 100)。`ring-stuffing-cdp`(trusted 通道)仍不在两修复覆盖内:trusted move 可穿过 isTrusted 门、该画像亦无熵码可复燃——该方向已于本 arc 落地为按压形状检测 bh.ring_stuffing,场景翻红闭合,灌料类 PINNED HOLE 清零(两处 bh.ring_stuffing extras——computer-use 确定性、raw-playwright 时序竞态——保持未钉,门禁不受影响)。
-- 按压形状检测(bh.ring_stuffing)边界/豁免面:touch/pen、settle ≥100ms、节奏不规则(真人快点)、密度 <3(400ms 窗内不足 3 项)均豁免;FP 面:真鼠标高频移动由浏览器 coalesced 事件吸收,不构成灌料节奏,检测按按压形状判定、不涉速率。
+- 按压形状检测(bh.ring_stuffing)豁免面:touch/pen、settle ≥100ms、密度 <3、非 trusted 按下。FP 残余(如实记账):dtCv 基于事件时间间隔,浏览器按 rAF 节拍合并 pointermove——匀速扫动 + 立即按压(flick-then-click)可产生规则间隔并满足三条件;爆炸半径有界——孤立码 15 < suspiciousThreshold 25(risk.ts)→ ALLOWED,不触发升级;实证面 bench 0/11 与跨浏览器 e2e 全绿。高轮询真鼠标(1000Hz)不构成额外 FP 面(速率不参与谓词)。
 - touch 自适应合成残余:平滑曲率 y + 抖动 x + 均匀 dt 的 touch 机器人可逃脱 dt 系(已 mouse-only)与几何系检测——ACCEPTED-bounded,与 mouse 上伪造 dtCv ≥ 0.08 同级(需主动合成自洽数据)。
 - ACCEPTED 残余:`bh.bh` 盲信任(原始事件流超 token 预算;客户端 tracker + 服务端 slider 重导分层覆盖主要画像)。
 - 挂起路线:会话派生密钥(`sessionKey = HMAC(serverSecret, appKey ‖ 时间窗 ‖ nc)`,bundle 不含主密钥;收益在运营面——轮换/限流/观测——检测面提升有限,发 key 端点天然公开)。
