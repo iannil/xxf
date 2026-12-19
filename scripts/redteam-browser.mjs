@@ -807,6 +807,118 @@ async function runHumanizedTouch({ browser, url }) {
   return { label: snap.verdict.label, botScore: snap.verdict.botScore, codes: snap.verdict.codes, settleTimeout };
 }
 
+async function runRingStuffingCdp({ browser, url }) {
+  const { context, page } = await openHarness(browser, url);
+  const cdp = await context.newCDPSession(page);
+  const t = centers().thumb;
+  // Measurement (event-flood spec §2.1): stuff the approach ring with trusted moves near
+  // the thumb inside the 600ms window (tracker.ts:52 feeds the ring pre-throttle and
+  // pre-trust), then run the slider-evasion robotic profile. Baseline (slider-evasion)
+  // deterministically fires sl.no_approach — the ONLY behavioral code on this profile.
+  for (const [dx, dy] of [[14, -8], [-10, 12], [8, 6]]) {
+    await cdpMove(cdp, t.x + dx, t.y + dy);
+    await sleep(40);
+  }
+  const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
+  const pts = Array.from({ length: 31 }, (_, i) => ({
+    x: t.x + (usable * i) / 30,
+    y: t.y + (i % 2 === 0 ? -2 : 2)
+  }));
+  await cdpDrag(cdp, pts, () => 16);
+  await waitBehaviorStable(page);
+  const snap = await page.evaluate(() => window.__RT_API__.getSnapshot());
+  const settleTimeout = await page.evaluate(() => window.__RT_SETTLE_TIMEOUT__ === true);
+  await context.close();
+  return { label: snap.verdict.label, botScore: snap.verdict.botScore, codes: snap.verdict.codes, settleTimeout };
+}
+
+async function runRingStuffingDom({ browser, url }) {
+  const { context, page } = await openHarness(browser, url);
+  await waitBehaviorStable(page);
+  const t = centers().thumb;
+  const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
+  // Measurement (event-flood spec §2.2): pure DOM-level bot — untrusted synthetic pointer
+  // events stuff the ring (pre-throttle/pre-trust push) and feed the drag trail; no CDP
+  // anywhere. Stuffing moves are spaced ≥60ms so they count into totalEvents (the
+  // bh.untrusted_events gate needs totalEvents >= 3) and stay inside the 600ms window;
+  // drag dt jitter 13/24ms keeps dtCv >= 0.08 (no uniform_dt) and xSpeedCv >= 0.12
+  // (no synthetic_trail) — isolating the no_approach effect.
+  await page.evaluate(({ x, y, usable }) => {
+    const target = document.elementFromPoint(x, y) ?? document.body;
+    const fire = (type, cx, cy, extra = {}) =>
+      target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: cx, clientY: cy, pointerType: 'mouse', ...extra }));
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    window.__rtDomFlood = (async () => {
+      for (const [dx, dy] of [[14, -8], [-10, 12], [8, 6]]) {
+        fire('pointermove', x + dx, y + dy);
+        await wait(60);
+      }
+      fire('pointerdown', x, y, { buttons: 1 });
+      for (let i = 1; i <= 30; i++) {
+        await wait(i % 4 === 3 ? 24 : 13);
+        fire('pointermove', x + (usable * i) / 30, y + (i % 2 === 0 ? -2 : 2));
+      }
+      fire('pointerup', x + usable, y);
+    })();
+  }, { x: t.x, y: t.y, usable });
+  await page.evaluate(() => window.__rtDomFlood);
+  await waitBehaviorStable(page);
+  const snap = await page.evaluate(() => window.__RT_API__.getSnapshot());
+  const settleTimeout = await page.evaluate(() => window.__RT_SETTLE_TIMEOUT__ === true);
+  await context.close();
+  return { label: snap.verdict.label, botScore: snap.verdict.botScore, codes: snap.verdict.codes, settleTimeout };
+}
+
+async function runEntropyDilution({ browser, url }) {
+  const { context, page } = await openHarness(browser, url);
+  const cdp = await context.newCDPSession(page);
+  const t = centers().thumb;
+  // Measurement (event-flood spec §2.3): 96 high-entropy trusted moves (angle-rotating
+  // circle, >=58ms apart so every move counts) fill pointerRing (120-cap) before a robotic
+  // linear drag. Baseline for the entropy code: computer-use scenario pins
+  // bh.low_pointer_entropy (< 0.35) on scripted moves without flooding.
+  const cx = 400, cy = 360, r = 120; // clear of the slider: nearest circle point > 90px from the thumb
+  for (let i = 0; i < 96; i++) {
+    const a = (i / 96) * Math.PI * 8; // 4 full turns → all 8 angle bins
+    await cdpMove(cdp, cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    await sleep(58);
+  }
+  await cdpMove(cdp, t.x, t.y);
+  const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
+  const pts = Array.from({ length: 31 }, (_, i) => ({
+    x: t.x + (usable * i) / 30,
+    y: t.y + (i % 2 === 0 ? -2 : 2)
+  }));
+  await cdpDrag(cdp, pts, () => 16);
+  await waitBehaviorStable(page);
+  const snap = await page.evaluate(() => window.__RT_API__.getSnapshot());
+  const settleTimeout = await page.evaluate(() => window.__RT_SETTLE_TIMEOUT__ === true);
+  await context.close();
+  return { label: snap.verdict.label, botScore: snap.verdict.botScore, codes: snap.verdict.codes, settleTimeout };
+}
+
+async function runFloodControl({ browser, url }) {
+  // FPR control (event-flood spec §2.4): the entropy-dilution flood ALONE on a stealth
+  // context — zero behavioral codes expected. Any bh.*/sl.* here is an FPR wound → STOP.
+  const context = await browser.newContext();
+  await context.addInitScript(STEALTH_INIT);
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => { window.__RT_SETTLE_TIMEOUT__ = false; });
+  await page.evaluate(() => window.__RT_API__.waitSettled());
+  const cdp = await context.newCDPSession(page);
+  for (let i = 0; i < 96; i++) {
+    const a = (i / 96) * Math.PI * 8;
+    await cdpMove(cdp, 400 + Math.cos(a) * 120, 360 + Math.sin(a) * 120);
+    await sleep(58);
+  }
+  await waitBehaviorStable(page);
+  const snap = await page.evaluate(() => window.__RT_API__.getSnapshot());
+  const settleTimeout = await page.evaluate(() => window.__RT_SETTLE_TIMEOUT__ === true);
+  await context.close();
+  return { label: snap.verdict.label, botScore: snap.verdict.botScore, codes: snap.verdict.codes, settleTimeout };
+}
+
 SCENARIOS.push({
   id: 'humanized-touch',
   spec: {
@@ -817,6 +929,69 @@ SCENARIOS.push({
   },
   run: runHumanizedTouch
 });
+
+SCENARIOS.push(
+  {
+    id: 'ring-stuffing-cdp',
+    spec: {
+      expectedVerdict: { atLeast: 'SUSPICIOUS' },
+      // calibrated 2026-12-19 (event-flood round): zero bh.*/sl. both runs (env codes only;
+      // auto.coarse_clock flip R2) — PINNED HOLE — fix pending decision (event-flood spec §3).
+      // Net −15 (trusted channel: baseline slider-evasion sl.no_approach 15 → stuffed 0): three
+      // trusted moves near the thumb inside 600ms satisfy hasRecentApproach for the client
+      // declaration AND the server re-import (approachRing fed pre-throttle/pre-trust,
+      // tracker.ts:52). forbiddenCodePrefixes is the sensor: an isTrusted-gate/trailing-window
+      // fix re-fires codes → row red → spec flip.
+      requiredCodes: [],
+      softCodes: [],
+      forbiddenCodePrefixes: ['bh.', 'sl.']
+    },
+    run: runRingStuffingCdp
+  },
+  {
+    id: 'ring-stuffing-dom',
+    spec: {
+      expectedVerdict: { atLeast: 'SUSPICIOUS' },
+      // calibrated 2026-12-19 (event-flood round): both runs bh.untrusted_events +
+      // bh.zero_movement + sl.zero_movement — PINNED HOLE (hole-with-residual) — fix pending
+      // decision (event-flood spec §3); net −15 on the DOM channel too (stuffing 85 vs
+      // no-stuffing 100), residuals are zero-movement evidence catching the synthetic drag.
+      // forbiddenCodes sl.no_approach is the no_approach-absent sensor: the trust-gate fix
+      // re-fires it → row red → spec flip.
+      requiredCodes: ['bh.untrusted_events', 'bh.zero_movement', 'sl.zero_movement'],
+      softCodes: [],
+      forbiddenCodes: ['sl.no_approach']
+    },
+    run: runRingStuffingDom
+  },
+  {
+    id: 'entropy-dilution',
+    spec: {
+      expectedVerdict: { atLeast: 'SUSPICIOUS' },
+      // calibrated 2026-12-19 (event-flood round): zero bh.*/sl. both runs (env codes only) —
+      // PINNED HOLE — fix pending decision (event-flood spec §3). Net −15 (baseline computer-use
+      // pins bh.low_pointer_entropy 15 without flooding): 96 high-entropy trusted moves fill
+      // pointerRing (120-cap) and dilute the 8-bin angle entropy to >= 0.35. softCodes emptied —
+      // sl.no_approach did not appear in either recorded run. forbiddenCodePrefixes bh. is the
+      // sensor: an entropy trailing-window fix re-fires the code → row red → spec flip.
+      requiredCodes: [],
+      softCodes: [],
+      forbiddenCodePrefixes: ['bh.']
+    },
+    run: runEntropyDilution
+  },
+  {
+    id: 'flood-control',
+    spec: {
+      expectedVerdict: { atLeast: 'SUSPICIOUS' },
+      // calibrated 2026-12-19 (event-flood round): zero bh.*/sl. both runs — FPR control clean.
+      requiredCodes: [],
+      softCodes: [],
+      forbiddenCodePrefixes: ['bh.', 'sl.']
+    },
+    run: runFloodControl
+  }
+);
 
 // ---------- 5. entrypoint ----------
 
