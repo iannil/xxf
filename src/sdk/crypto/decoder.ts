@@ -294,7 +294,8 @@ export async function verifyRiskHeaders(
   const aliasHdr = readHeader(headers, 'xxf-token');
   const bhHdr = readHeader(headers, 'xxf-bh');
   const uidHdr = readHeader(headers, 'xxf-uid');
-  if (uaHdr.duplicate || aliasHdr.duplicate || bhHdr.duplicate || uidHdr.duplicate) {
+  const kidHdr = readHeader(headers, 'xxf-kid');
+  if (uaHdr.duplicate || aliasHdr.duplicate || bhHdr.duplicate || uidHdr.duplicate || kidHdr.duplicate) {
     return fail('Duplicate conflicting risk headers detected');
   }
 
@@ -304,7 +305,23 @@ export async function verifyRiskHeaders(
     return fail('Header smuggling mismatch: xxf-token does not match xxf-ua');
   }
 
-  const uaDec = await decodeTokenAsync<XxfTokenPayload>(uaRaw, secretKey, {
+  let keyForTokens: SecretKeyInput = secretKey;
+  if (options.deriveSession) {
+    const ds = options.deriveSession;
+    const kid = kidHdr.value;
+    if (!kid) return fail('Missing xxf-kid header required by deriveSession');
+    const parts = parseSessionKid(kid);
+    if (!parts) return fail('Malformed xxf-kid header (expected <b64url appKey>.<windowStart>.<b64url nc>)');
+    const windowMs = typeof ds.windowMs === 'number' && ds.windowMs > 0 ? ds.windowMs : DEFAULT_SESSION_WINDOW_MS;
+    const skewMs = typeof ds.skewMs === 'number' && ds.skewMs >= 0 ? ds.skewMs : DEFAULT_SESSION_SKEW_MS;
+    const now = options.nowMs ?? Date.now();
+    if (now < parts.windowStart - skewMs || now > parts.windowStart + windowMs + skewMs) {
+      return fail(`Session key window out of range (kid window ${parts.windowStart}, accepted ${parts.windowStart - skewMs}–${parts.windowStart + windowMs + skewMs}, now ${now})`);
+    }
+    keyForTokens = { [kid]: deriveSessionKey(ds.serverSecret, kid) };
+  }
+
+  const uaDec = await decodeTokenAsync<XxfTokenPayload>(uaRaw, keyForTokens, {
     ...options,
     expectedKind: 'XXF'
   });
@@ -316,7 +333,7 @@ export async function verifyRiskHeaders(
   let persistedUid: string | null | undefined;
   let uidDrifted: boolean | undefined;
   if (uidHdr.value) {
-    const uidDec = await decodeTokenAsync<UidTokenPayload>(uidHdr.value, secretKey, {
+    const uidDec = await decodeTokenAsync<UidTokenPayload>(uidHdr.value, keyForTokens, {
       expectedKind: 'UID',
       maxTokenBytes: options.maxTokenBytes
     });
@@ -333,7 +350,7 @@ export async function verifyRiskHeaders(
   let serverSliderReport: SliderReport | null = null;
   if (bhHdr.value) {
     const { expectedAppKey: _dropApp, ...bhOpts } = options;
-    const bhDec = await decodeTokenAsync<BhTokenPayload>(bhHdr.value, secretKey, {
+    const bhDec = await decodeTokenAsync<BhTokenPayload>(bhHdr.value, keyForTokens, {
       ...bhOpts,
       expectedKind: 'BH',
       expectedScene: options.expectedScene ?? ua.sc

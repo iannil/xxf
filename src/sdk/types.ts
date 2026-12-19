@@ -120,7 +120,7 @@ export interface RiskSnapshot {
   verdict: RiskVerdict; collectors: Record<CollectorId, CollectorResult>;
   behavior: BehaviorSummary; lastSlider: SliderReport | null;
 }
-export interface CompactRiskHeaders { 'xxf-ua': string; 'xxf-bh': string; 'xxf-uid': string; }
+export interface CompactRiskHeaders { 'xxf-ua': string; 'xxf-bh': string; 'xxf-uid': string; 'xxf-kid'?: string; }
 export interface RiskHeaders extends CompactRiskHeaders { 'xxf-token': string; }
 export type RiskHeaderInput =
   | Headers
@@ -210,6 +210,7 @@ export interface VerifyRiskHeadersOptions extends Omit<DecodeTokenAsyncOptions, 
   verifyHttpHeaders?: boolean;
   requiredCollectors?: readonly CollectorId[];
   policy?: RiskPolicy;
+  deriveSession?: { serverSecret: string; windowMs?: number; skewMs?: number };
 }
 export interface VerifiedRiskHeaders {
   valid: boolean;

@@ -163,7 +163,8 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
   const getCompactHeaders = (scene = 'default', context?: TokenContext): CompactRiskHeaders => ({
     'xxf-ua': getXxfToken(scene, context),
     'xxf-bh': getBhToken(scene, context),
-    'xxf-uid': getUidToken()
+    'xxf-uid': getUidToken(),
+    ...(keyId ? { 'xxf-kid': keyId } : {})
   });
 
   const getRiskHeaders = (scene = 'default', context?: TokenContext): RiskHeaders => {
@@ -178,6 +179,7 @@ export function createRiskSDK(options: RiskSDKOptions = {}): RiskSDK {
       merged.set('xxf-ua', compact['xxf-ua']);
       merged.set('xxf-bh', compact['xxf-bh']);
       merged.set('xxf-uid', compact['xxf-uid']);
+      if (keyId) merged.set('xxf-kid', keyId);
       return { ...init, headers: merged };
     }
     const prev = init.headers && typeof init.headers === 'object' && !Array.isArray(init.headers) ? (init.headers as Record<string, string>) : {};
