@@ -77,6 +77,8 @@ function nextUrl(family, rep) {
 }
 
 const PAGE_JS = [
+  '    const sdk = window.__XXF_CREATE__({ profile: "production", allowDefaultSecret: true, autoMountFacade: true, mountGlobalShortcuts: true, exposeSnapshotOnFacade: true });',
+  '    sdk.init();',
   '    const params = new URLSearchParams(location.search);',
   '    const FAM = params.get("fam");',
   '    const REP = Number(params.get("rep") || "1");',
@@ -90,6 +92,14 @@ const PAGE_JS = [
   '    };',
   '    for (const tt of ["pointerdown", "pointermove", "pointerup", "pointercancel", "touchstart", "touchend"]) {',
   '      document.addEventListener(tt, rec(tt), { capture: true, passive: true });',
+  '    }',
+  '    if (FAM === "B") {',
+  '      const sliderEl = document.getElementById("slider");',
+  '      let sliderSession = null;',
+  '      sliderEl.addEventListener("pointerdown", (ev) => { sliderSession = sdk.createSliderSession(Math.max(40, Math.round(sliderEl.clientWidth - 54))); sliderSession.start(ev.clientX, ev.clientY, ev.timeStamp, ev.pointerType); });',
+  '      window.addEventListener("pointermove", (ev) => { if (!sliderSession) return; const touch = ev.pointerType === "touch" || ev.pointerType === "pen"; sliderSession.move(ev.clientX, ev.clientY, ev.timeStamp, touch ? undefined : ev.movementX, touch ? undefined : ev.movementY); });',
+  '      window.addEventListener("pointerup", (ev) => { if (!sliderSession) return; sliderSession.end(ev.clientX, ev.clientY, ev.timeStamp); sliderSession = null; });',
+  '      window.addEventListener("pointercancel", (ev) => { if (!sliderSession) return; sliderSession.end(ev.clientX, ev.clientY, ev.timeStamp); sliderSession = null; });',
   '    }',
   '    const statusEl = document.getElementById("status");',
   '    const finishBtn = document.getElementById("finish-rep");',
@@ -110,16 +120,14 @@ const PAGE_JS = [
   '        } catch (err) { chainOk = false; }',
   '      }',
   '      const typeInput = document.getElementById("type-input");',
-  '      let behavior = null, colBehavior = null, colSlider = null;',
+  '      let behavior = null;',
   '      try { behavior = JSON.parse(JSON.stringify(snap.behavior || null)); } catch (e) {}',
-  '      try { colBehavior = JSON.parse(JSON.stringify((snap.collectors && snap.collectors.behavior ? snap.collectors.behavior.value : null) || null)); } catch (e) {}',
-  '      try { colSlider = JSON.parse(JSON.stringify((snap.collectors && snap.collectors.slider ? snap.collectors.slider.value : null) || null)); } catch (e) {}',
   '      const payload = {',
   '        id, family: FAM, rep: REP, ts: new Date().toISOString(),',
   '        ua: navigator.userAgent,',
   '        screen: { w: screen.width, h: screen.height, dpr: window.devicePixelRatio },',
   '        verdict: snap.verdict ? { label: snap.verdict.label, botScore: snap.verdict.botScore, codes: snap.verdict.codes || [], reasons: snap.verdict.reasons || [] } : null,',
-  '        behavior, collectors: { behavior: colBehavior, slider: colSlider },',
+  '        behavior, lastSlider: snap.lastSlider ? JSON.parse(JSON.stringify(snap.lastSlider)) : null,',
   '        events, truncated,',
   '        inputLen: typeInput ? typeInput.value.length : null,',
   '        chainOk',
@@ -169,7 +177,7 @@ function renderCard(family, rep) {
 '    #status { margin-top: 10px; color: #94a3b8; min-height: 20px; }',
 '  </style>',
 '  <script>',
-'    window.__XXF_OPTIONS__ = { exposeSnapshotOnFacade: true };',
+'    window.__XXF_NO_AUTO_INIT__ = true; window.__XXF_OPTIONS__ = { exposeSnapshotOnFacade: true };',
 '  </script>',
 '  <script src="/obfuscated/xxf.min.js"></script>',
 '</head>',
@@ -232,7 +240,7 @@ function handleRep(req, res, raw) {
   fs.mkdirSync(WS, { recursive: true });
   fs.appendFileSync(REPS_FILE, JSON.stringify(p) + '\n');
   if (!SMOKE && !fs.existsSync(HEADER_FILE)) {
-    fs.writeFileSync(HEADER_FILE, JSON.stringify({ startedAt: p.ts, smoke: false, protocol: PROTOCOL, serial: SERIAL }, null, 2));
+    fs.writeFileSync(HEADER_FILE, JSON.stringify({ startedAt: p.ts, ua: p.ua, screen: p.screen, smoke: false, protocol: PROTOCOL, serial: SERIAL }, null, 2));
   }
   acceptedKeys.add(key);
   const codes = (p.verdict && p.verdict.codes ? p.verdict.codes : []).filter((c) => String(c).startsWith('bh.') || String(c).startsWith('sl.'));
@@ -283,6 +291,21 @@ if (fs.existsSync(REPS_FILE) && !APPEND && !SMOKE) {
   process.exit(1);
 }
 
+function startHttp() {
+  return new Promise((resolve, reject) => {
+    server.once('error', (err) => reject(err));
+    server.listen(PORT, bindHost, () => resolve());
+  });
+}
+
+try {
+  await startHttp();
+} catch (err) {
+  console.error('[xxf-fpr] 端口 ' + PORT + ' 监听失败(' + (err && err.code ? err.code : err) + ')——可能有旧会话残留,先 kill 占用进程或设 FPR_PORT 换端口');
+  process.exit(1);
+}
+console.log('[xxf-fpr] listening http://' + urlHost + ':' + PORT);
+
 if (!SMOKE) {
   const devs = adb(['devices']);
   if (!devs.includes(SERIAL || '\tdevice')) {
@@ -318,7 +341,6 @@ if (!SMOKE) {
   console.log('[xxf-fpr] smoke 模式:仅本机 ' + PORT + ' 端口,不碰 adb。共 ' + TOTAL_REPS + ' 卡位。');
 }
 
-server.listen(PORT, bindHost, () => console.log('[xxf-fpr] listening http://' + urlHost + ':' + PORT));
 process.on('SIGINT', () => {
   try {
     const lines = fs.existsSync(REPS_FILE) ? fs.readFileSync(REPS_FILE, 'utf8').trim().split('\n').filter(Boolean) : [];
