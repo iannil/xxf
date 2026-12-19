@@ -50,6 +50,7 @@ const RULES: Readonly<Record<RiskReasonCode, readonly [number, string]>> = {
   'bh.synthetic_input': [22, 'DOM insertText without keydown'],
   'bh.zero_hover_dwell': [14, 'Instant clicks with near-zero hover dwell'],
   'bh.programmatic_scroll': [14, 'Programmatic scrolling without wheel/touch/key input'],
+  'bh.ring_stuffing': [15, 'Press timed like approach-ring stuffing'],
   'sl.uniform_dt': [20, 'Uniform slider timing interval'],
   'sl.zero_movement': [20, 'Slider drag missing hardware movementX/Y'],
   'sl.no_approach': [15, 'Slider grabbed without pointer approach'],
@@ -235,6 +236,7 @@ export function evaluateRisk(input: RiskEvaluationInput, policy: RiskPolicy = {}
     const kp = b.keyPresses ?? 0, kc = b.keyIntervalCv ?? 0, khs = b.keyHoldSamples ?? 0, kh = b.keyHoldAvgMs ?? 0;
     const si = b.syntheticInputCount ?? 0, hds = b.hoverDwellSamples ?? 0, hd = b.avgHoverDwellMs ?? 0;
     const psc = b.programmaticScrollCount ?? 0;
+    const rs = b.ringStuffingCount ?? 0;
 
     add(totalEvents >= 3 && trustedRatio < 0.5, 'bh.untrusted_events', `(${Math.round(trustedRatio * 100)}% trusted)`);
     if (teleportCount > 0) {
@@ -243,6 +245,7 @@ export function evaluateRisk(input: RiskEvaluationInput, policy: RiskPolicy = {}
     }
     add(noApp >= 2, 'bh.no_approach_multi', `(${noApp}x)`);
     add(noApp === 1, 'bh.no_approach_once');
+    add(rs >= 1, 'bh.ring_stuffing', `(${rs})`);
     add(clicks >= 2 && ccRatio >= 0.6, 'bh.center_clicks', `(${cc}/${clicks})`);
     add(rawMv >= 8 && zm >= 0.75, 'bh.zero_movement', `(${Math.round(zm * 100)}%)`);
     const hasPointerEntropy = b.pointerEntropy !== undefined && rawMv >= 15 && pm >= 20;

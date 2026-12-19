@@ -499,4 +499,115 @@ describe('behavior/tracker', () => {
       rmSpy.mockRestore();
     }
   });
+
+  describe('behavior/tracker — ring-stuffing press-shape detection', () => {
+    interface Ctx { listeners: Map<string, (ev: Event) => void>; addSpy: ReturnType<typeof vi.spyOn>; rmSpy: ReturnType<typeof vi.spyOn>; }
+    const setup = (): Ctx => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const listeners = new Map<string, (ev: Event) => void>();
+      const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, fn) => {
+        listeners.set(String(type), fn as (ev: Event) => void);
+      });
+      const rmSpy = vi.spyOn(window, 'removeEventListener').mockImplementation(() => {});
+      return { listeners, addSpy, rmSpy };
+    };
+    const move = (ctx: Ctx, trusted: boolean, dt: number, x: number, y: number) => {
+      vi.advanceTimersByTime(dt);
+      ctx.listeners.get('pointermove')?.({ type: 'pointermove', isTrusted: trusted, pointerType: 'mouse', clientX: x, clientY: y } as unknown as Event);
+    };
+    const down = (ctx: Ctx, trusted = true, pointerType = 'mouse') => {
+      ctx.listeners.get('pointerdown')?.({ type: 'pointerdown', isTrusted: trusted, pointerType, clientX: 100, clientY: 100 } as unknown as Event);
+    };
+
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('counts a stuffing-shaped press: 3 uniform moves straight into the press, no settle (TDD red→green)', () => {
+      const ctx = setup();
+      try {
+        const tracker = createBehaviorTracker();
+        tracker.start();
+        move(ctx, true, 100, 90, 90);
+        move(ctx, true, 40, 95, 95);
+        move(ctx, true, 40, 105, 105);
+        down(ctx, true); // 40ms after the last entry — no settle, uniform cadence
+        expect(tracker.getSummary().ringStuffingCount).toBe(1);
+        tracker.stop();
+      } finally { ctx.addSpy.mockRestore(); ctx.rmSpy.mockRestore(); }
+    });
+
+    it('exempts a settled press: same density but >=100ms gap before the press', () => {
+      const ctx = setup();
+      try {
+        const tracker = createBehaviorTracker();
+        tracker.start();
+        move(ctx, true, 100, 90, 90);
+        move(ctx, true, 40, 95, 95);
+        move(ctx, true, 40, 105, 105);
+        vi.advanceTimersByTime(120); // settle gap
+        down(ctx, true);
+        expect(tracker.getSummary().ringStuffingCount).toBe(0);
+        tracker.stop();
+      } finally { ctx.addSpy.mockRestore(); ctx.rmSpy.mockRestore(); }
+    });
+
+    it('exempts irregular cadence: no settle, human-like jittered intervals (dtCv >= 0.35)', () => {
+      const ctx = setup();
+      try {
+        const tracker = createBehaviorTracker();
+        tracker.start();
+        move(ctx, true, 100, 90, 90);
+        move(ctx, true, 15, 95, 95);  // 15ms
+        move(ctx, true, 90, 105, 105); // 90ms — dtCv over threshold
+        down(ctx, true); // 25ms after last
+        expect(tracker.getSummary().ringStuffingCount).toBe(0);
+        tracker.stop();
+      } finally { ctx.addSpy.mockRestore(); ctx.rmSpy.mockRestore(); }
+    });
+
+    it('exempts low density (2 entries, even uniform and settle-free)', () => {
+      const ctx = setup();
+      try {
+        const tracker = createBehaviorTracker();
+        tracker.start();
+        move(ctx, true, 100, 90, 90);
+        move(ctx, true, 40, 95, 95);
+        down(ctx, true);
+        expect(tracker.getSummary().ringStuffingCount).toBe(0);
+        tracker.stop();
+      } finally { ctx.addSpy.mockRestore(); ctx.rmSpy.mockRestore(); }
+    });
+
+    it('exempts touch presses and untrusted presses even with stuffing-shaped trusted ring entries', () => {
+      const ctx = setup();
+      try {
+        const tracker = createBehaviorTracker();
+        tracker.start();
+        move(ctx, true, 100, 90, 90);
+        move(ctx, true, 40, 95, 95);
+        move(ctx, true, 40, 105, 105);
+        down(ctx, true, 'touch');
+        expect(tracker.getSummary().ringStuffingCount).toBe(0);
+        down(ctx, false); // untrusted mouse press over a stuffing-shaped ring
+        expect(tracker.getSummary().ringStuffingCount).toBe(0);
+        tracker.stop();
+      } finally { ctx.addSpy.mockRestore(); ctx.rmSpy.mockRestore(); }
+    });
+
+    it('resets with the tracker (reset() zeroes the count)', () => {
+      const ctx = setup();
+      try {
+        const tracker = createBehaviorTracker();
+        tracker.start();
+        move(ctx, true, 100, 90, 90);
+        move(ctx, true, 40, 95, 95);
+        move(ctx, true, 40, 105, 105);
+        down(ctx, true);
+        expect(tracker.getSummary().ringStuffingCount).toBe(1);
+        tracker.reset();
+        expect(tracker.getSummary().ringStuffingCount).toBe(0);
+        tracker.stop();
+      } finally { ctx.addSpy.mockRestore(); ctx.rmSpy.mockRestore(); }
+    });
+  });
 });

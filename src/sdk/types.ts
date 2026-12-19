@@ -48,6 +48,7 @@ export type RiskReasonCode =
   | 'bh.synthetic_input'
   | 'bh.zero_hover_dwell'
   | 'bh.programmatic_scroll'
+  | 'bh.ring_stuffing'
   | 'sl.uniform_dt'
   | 'sl.zero_movement'
   | 'sl.no_approach'
@@ -89,6 +90,7 @@ export interface BehaviorSummary {
   hoverDwellSamples: number; wheelEvents: number; programmaticScrollCount: number; coalescedMoveCount: number;
   keyHoldAvgMs: number; keyHoldSamples: number; keyIntervalSamples: number; keyIntervalCv: number;
   pasteOrAutofillCount: number; syntheticInputCount: number;
+  ringStuffingCount: number;
 }
 export interface SliderPoint { x: number; y: number; t: number; mx?: number; my?: number; }
 export interface SliderReport {

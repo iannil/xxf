@@ -21,7 +21,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
   let startedAt = Date.now(), stoppedAt: number | null = null, active = false;
   let pointerMoves = 0, rawPointerMoves = 0, zeroMovementMoves = 0, clicks = 0, measurableClicks = 0;
   let keyPresses = 0, scrolls = 0, visibilityChanges = 0, totalEvents = 0, trustedEvents = 0;
-  let teleportCount = 0, clickWithoutApproachCount = 0, centerClickCount = 0;
+  let teleportCount = 0, clickWithoutApproachCount = 0, centerClickCount = 0, ringStuffingCount = 0;
   let shortHoldClickCount = 0, keyHoldSamples = 0, pasteOrAutofillCount = 0, syntheticInputCount = 0;
   let wheelEvents = 0, programmaticScrollCount = 0, coalescedMoveCount = 0;
   let lastPointerTs = 0, lastScrollTs = 0, lastKeyTs = 0, lastNotifyTs = 0, lastTouchTs = 0, lastMouseDownTs = 0;
@@ -72,6 +72,23 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     const now = Date.now(), pe = ev as PointerEvent, pt = pe.pointerType;
     const isTouchLike = pt === 'touch' || pt === 'pen';
     lastPointerDownTs = now;
+    // Ring-stuffing press-shape detection (ring-stuffing spec §2): three ANDed conditions
+    // on the trusted approach ring at press time — density (>=3 entries in the last
+    // 400ms), no settle gap (<100ms between the last entry and the press), uniform
+    // cadence (entry-interval dtCv < 0.35). Real approaches decelerate, settle, and
+    // jitter; stuffing drives uniform-speed entries straight into the press.
+    if (ev.isTrusted && !isTouchLike) {
+      const win: Array<{ x: number; y: number; t: number }> = [];
+      for (let i = approachRing.length - 1; i >= 0 && now - approachRing[i].t <= 400; i--) win.unshift(approachRing[i]);
+      if (win.length >= 3) {
+        const gap = now - win[win.length - 1].t;
+        const dts: number[] = [];
+        for (let i = 1; i < win.length; i++) dts.push(win[i].t - win[i - 1].t);
+        const mean = dts.reduce((a, b) => a + b, 0) / dts.length;
+        const dtCv = mean > 0 ? Math.sqrt(dts.reduce((a, b) => a + (b - mean) ** 2, 0) / dts.length) / mean : 0;
+        if (gap < 100 && dtCv < 0.35) ringStuffingCount += 1;
+      }
+    }
     if (ev.isTrusted) {
       if (isTouchLike) lastTouchTs = now;
       else if (pt === 'mouse' && now - lastTouchTs > 50) lastMouseDownTs = now;
@@ -234,7 +251,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
     startedAt = Date.now(); stoppedAt = active ? null : startedAt;
     pointerMoves = rawPointerMoves = zeroMovementMoves = clicks = measurableClicks = 0;
     keyPresses = scrolls = visibilityChanges = totalEvents = trustedEvents = 0;
-    teleportCount = clickWithoutApproachCount = centerClickCount = 0;
+    teleportCount = clickWithoutApproachCount = centerClickCount = ringStuffingCount = 0;
     shortHoldClickCount = keyHoldSamples = pasteOrAutofillCount = syntheticInputCount = 0;
     wheelEvents = programmaticScrollCount = coalescedMoveCount = 0;
     lastPointerTs = lastScrollTs = lastKeyTs = lastNotifyTs = lastTouchTs = lastMouseDownTs = 0;
@@ -269,7 +286,7 @@ export function createBehaviorTracker(onSignalChange?: () => void): BehaviorTrac
         keyHoldAvgMs: round(meanOf(keyHolds), 2), keyHoldSamples,
         keyIntervalSamples: keyIntervals.length,
         keyIntervalCv: keyIntervals.length >= 5 && keyMean > 0 ? round(keyStd / keyMean, 4) : 0,
-        pasteOrAutofillCount, syntheticInputCount
+        pasteOrAutofillCount, syntheticInputCount, ringStuffingCount
       };
     }
   };
