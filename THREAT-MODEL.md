@@ -115,3 +115,32 @@ RE 探针(固定 ≤15 次 rea 调用/档,目标:ring-stuffing 谓词 + 400ms/10
 - **诚实边界**: 本轮只有单元/复算门禁，尚无真机 D 族复测数据；coarse-primary 触屏设备上的外接硬件键盘 hold 也会被豁免（移动端该通道让位于 FP 修复，其他信号仍在）；未修改 token 字段格式，`keyHoldSamples=0` 同时使客户端与服务端复算不触发该码。
 
 **诚实边界**:单设备单浏览器;每族 10–12 次是找雷任务,不是置信区间;Mi Browser ≠ Chrome 全集(Chromium 输入管线共享,结论迁移以此为界)。测量过程:harness 在真机会话中经 5 轮修复(loopback XHR 被阻 → LAN;XHR POST 被阻 → 原生 form POST + 303;无参根 URL 重定向;D 族 input readonly 导致 10 条 inputLen=0 无效 rep 删除后重跑得 10 条 inputLen=15;首轮 B 族未接线 `sdk.createSliderSession` 导致活体 `lastSlider` 未运行 → 第 5 轮 `abb6da8` 补齐滑块会话接线、listen 前置与会话头 `ua`/`screen`,在同设备同浏览器补测 B 族 12 次替代首轮 B 族,首轮数据保留于 `reps-session1.jsonl`);期间两次修复验证流量污染(污染行与会话头删除,会话重启)。B 族 `completed=false` 系协议「最左→最右→最左」往返动作净位移回零(`distanceX ≈ -11..-37px`)的预期结果,不影响 `evaluateRisk` 轨迹判定(`anomalies` 与 `humanScore < 45`)。FP 分派为有界系统性缺陷,修复见上文修复 arc 提案与落地节。
+
+## 生产就绪审计(2026-12-20,基线 55750cd)
+
+**方法**:不采信声明,逐项本机复跑门禁 + 远端 CI 交叉核对 + 核心源码逐行审 + 混淆产物 RE 探针复核。审计只读,不改 `src/`。
+
+### 实证核查
+
+| 项 | 结果 |
+| --- | --- |
+| `npm test` | 182/182(本机复跑) |
+| `typecheck` + `build:all --clean` + `verify:obfuscated` | 全部通过(构建 42ms) |
+| `bench:detection` | FPR 0/11 · TPR 15/15(本机复跑) |
+| 远端 CI `50507980478` | headSha=55750cd(= HEAD),6/6 job 绿(verify Node 20/22/24、browser-e2e、redteam、bench) |
+| 混淆产物 RE 探针复核 | 数值谓词 `<=400` / `<.35` 明文可 grep(FULL HIT 与 ADR 自述一致);守卫字符串(`ring_stuffing` 等)不可明文 grep;无 `sourceMappingURL`;默认密钥非明文(入 RC4 表);API 属性名(`secretKey` 等)仍明文(对象键,非密钥值) |
+| 密码学逐行审(`hash.ts`/`codec.ts`/`decoder.ts`) | HMAC-SHA256 构造标准(>64B 密钥先哈希);先加密后 MAC(ETM)、128-bit 截断标签;密钥环时序安全比较;CRC 前置廉价拒绝;16KB `maxTokenBytes` DoS 上限;服务端全程 fail-closed;滑块重导防膨胀(distance>4 / completion>12 / humanScore delta>28 均拒绝) |
+| M6b 落地复核 | `tracker.ts:48-49,169` 模态门控与上文落地节一致 |
+
+### 三维度结论
+
+- **安全性:生产级(在声明威胁模型内)**。T0–T2 有活体红队闭环(14/14,混淆产物上跑)+ 洗钱矩阵逐字段实证;T3 为如实披露的结构性天花板(§2 与 README「Honest boundary」一致),v1.9.0 会话派生密钥把收益正确收敛到运营面。非阻断项:devDependencies 链存在 moderate 漏洞(vitest/minimatch,仅开发/CI 面;零运行时依赖故不进产物)。
+- **可靠性:桌面面生产级;移动端差一个真机闭环**。门禁体系(41 不变量、PBT、洗钱矩阵、fuzz、3 引擎 e2e、3 Node 版本)齐备且全绿于 HEAD;但 M6b 软键盘 `bh.zero_key_hold` FP 修复仅单元/合成门禁,真机 D 族复测未执行(REQUIREMENTS gap #4)——修复未验收。真机证据本身单设备单浏览器(迁移边界见上文真机 FPR 节)。次要:`SDK_VERSION` 与 package 版本漂移(gap #1);README tests badge 178 过期(实际 182);npm 尚未发布(registry 404),无实际生产部署面佐证。
+- **可逆向性:按「防逆向」标准未达,且为设计接受的结构性现实**。三档(plain/快档/hardened)对静态攻击者全部 FULL HIT(本审计复核属实),混淆只提高成本、不提供秘密性(见上文 ADR);plain npm 发布面随包携带 7 个 sourcemap(`files` 含 `dist/sdk` 整目录含 `.map`)——源码即时还原,与 ADR「plain 发布面接受事实」一致。积极面:混淆产物无 sourcemap 引用、默认密钥与守卫字符串入 RC4 表、密码函数非标准命名(`hmacSha256`)避开 `hmac` 语义 grep、生产 profile 隐藏评分 oracle。正确表述:「抗逆向延迟 + 服务端强验证」组合达到该架构形态的合理上限;不得宣称「攻击者无法还原检测逻辑」。
+
+### 审计登记的上线前最小待办
+
+1. 真机 D 族 10 次复测(gap #4,需设备手势)——移动端生产级的最后一块证据;
+2. 统一 `SDK_VERSION` 与 package 版本(gap #1);
+3. 刷新 README tests badge(178 → 182);
+4. npm 发布面 `.map` 排除与否属产品决策(改变发布面须另行评估 downstream 影响),发布前需裁定。
