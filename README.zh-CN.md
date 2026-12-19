@@ -7,11 +7,11 @@
 [![CI](https://github.com/iannil/xxf/actions/workflows/ci.yml/badge.svg)](https://github.com/iannil/xxf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/iannil/xxf?style=flat-square)](https://github.com/iannil/xxf/stargazers)
-[![Version: v1.8.0](https://img.shields.io/badge/version-v1.8.0-3178c6?style=flat-square)](./package.json)
+[![Version: v1.9.0](https://img.shields.io/badge/version-v1.9.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![Client Gzip: 21.4 kB](https://img.shields.io/badge/client%20gzip-21.4%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
 [![Server Gzip: 12.4 kB](https://img.shields.io/badge/server%20gzip-12.4%20kB-0284c7?style=flat-square)](#实测基准与验证门禁)
-[![Tests: 162 Passing](https://img.shields.io/badge/tests-162%20passing-22c55e?style=flat-square)](#实测基准与验证门禁)
+[![Tests: 178 Passing](https://img.shields.io/badge/tests-178%20passing-22c55e?style=flat-square)](#实测基准与验证门禁)
 
 ![小旋风 XXF v1.1 风控实验室识别加噪滑块脚本并完成联合验签](./assets/demo-preview-zh.png)
 
@@ -74,6 +74,8 @@ const res = await verifyRiskHeaders(
 const drift = compareFingerprints(prevFp, res.tokens.ua!.payload!.fp);
 // → { similarity: 0.92, matched: [...], changed: ['screen'], sameDeviceLikelihood: 'high' }
 ```
+
+> **P0 必选(生产):** 集成必须 `profile: 'production'` + 自定义 `secretKey` + 服务端 `verifyRiskHeaders` 校验。默认密钥是公开导出的——不配置时 token 可被任何持有页面 bundle 的人伪造(lab 档会打 console.warn,prod 档直接拒绝初始化)。更高阶:会话派生密钥,主密钥离开 bundle,见[会话派生密钥(生产部署)](#会话派生密钥生产部署)。
 
 ### 3. 单文件 `<script>` 直出（支持构建期密钥注入与严格 CSP）
 
@@ -141,7 +143,7 @@ flowchart LR
 |---|---|---|
 | **全量冷构建耗时**（`sdk` + `client/server` + `demo` + `obfuscated`） | `~38 ms` | `npm run build:all -- --clean` |
 | **产物体积（gzip）** | `./client` `21.4 kB` · `./server` `12.4 kB` · 全量 IIFE `25.6 kB` · 混淆包 `26.3 kB` | `npm run build:all` |
-| **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `16` 文件 / `162` 用例全通过（Node 20 / 22 / 24） | `npm test` |
+| **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `17` 文件 / `178` 用例全通过（Node 20 / 22 / 24） | `npm test` |
 | **红蓝对抗 TPR / FPR 矩阵（含真实 DOM 事件流回放）** | `0.0% FPR`（`0/11` 真人）· `100.0% TPR`（`15/15` 攻击） | `npm run bench:detection` |
 | **真实红队矩阵（实时 Playwright/CDP）** | `14/14` 门禁 — 11 个攻击场景全部实时闭合 · v1.7.0 闭合 ring-stuffing-dom / entropy-dilution，v1.8.0 以按压形状检测闭合 ring-stuffing-cdp，见 [THREAT-MODEL.md](THREAT-MODEL.md) · 2 个人类化对照组（鼠标 + 触屏）`0` 行为码 · 1 个洪泛对照（FPR 哨兵）`0` 行为码 | `npm run redteam:browsers` |
 | **跨内核真机 E2E**（CI 桌面 + 移动端触控） | Chromium / Firefox / WebKit 均 `24` 项校验（触控误罚 `0`） | `npm run e2e:browsers` |
@@ -174,6 +176,20 @@ npm run prepublishOnly
 
 ## 安全边界与上线指南
 
+### 会话派生密钥(生产部署)
+
+主密钥 `serverSecret` 只留在服务端;客户端持有按时间窗派生的会话密钥,轮换主密钥不影响存量页面,服务端零密钥存储:
+
+1. 应用后端提供发 key 端点:请求 `{ appKey, nc }` → 服务端调 `issueSessionKey({ serverSecret, appKey, nc })` → 返回 `{ sessionKey, kid, expiresAt }`;
+2. 客户端 `createRiskSDK({ secretKey: sessionKey, keyId: kid, profile: 'production' })` —— engine 组头自动附带 `xxf-kid` 头(**手拼头的应用需自行附带该头**);
+3. 服务端 `verifyRiskHeaders(headers, {}, { deriveSession: { serverSecret } })` —— 从 kid 重导并校验三 token,窗过期(`windowMs` 缺省 30 分钟,容差 `skewMs` 缺省 5 分钟)整体拒收;
+4. `nc` 用 `crypto.getRandomValues(new Uint8Array(16))` 转 hex 生成;同一窗口不同 `nc` 得到不同密钥(按 kid 限流/观测的粒度);
+5. 收到「Session key window out of range」→ 应用重新请求发 key 换新会话密钥。
+
+诚实边界:发 key 端点公开,攻击者同样能取 key 铸 token——客户端铸造能力不被本机制消灭;收益在运营面(轮换 / 按 kid 限流 / 观测 / 按窗失效)。
+
+另注:请求携带两个互相冲突的 `xxf-kid` 头值时,即使未配置 `deriveSession` 也会以重复头错误拒收(重复检查是无条件的)。
+
 - **浏览器侧信任边界：** 任何进入前端 JS 的静态 `secretKey`（即使经构建期注入和 RC4 混淆）均可被逆向提取。客户端签名 + 服务端 `verifyRiskHeaders` 提供传输完整性、密钥轮换、Challenge/场景绑定与防重放能力，但无法替代业务侧风控联防。
 - **必须使用带 TTL 的防重放存储：** 长驻服务端切勿使用无界内存 `seenNonces: new Set()`，请接入 Redis `SET NX PX` 等带过期的外部存储。
 - **灰度观察先行：** 上线初期建议先以 shadow mode 记录 `verdict.codes` 与 `botScore`，结合 IP / 会话 / 频控通过 `RiskPolicy` 校准权重，通过 `{ k2, k1 }` 平滑轮换密钥，并在 SPA 切路由/切账号时调用 `sdk.resetBehavior()`。
@@ -196,6 +212,7 @@ npm run prepublishOnly
 
 ## 版本记录
 
+- **v1.9.0** — 密钥管理加固:默认密钥显式警告(P0)+ 会话派生密钥(issueSessionKey + deriveSession,主密钥离开 bundle,服务端零密钥存储,按 kid 限流/观测/轮换)。
 - **v1.7.0** — tracker 信任门 + 熵尾窗：事件洪灌洗码两洞闭合（`ring-stuffing-dom` / `entropy-dilution`），`ring-stuffing-cdp` 保持钉住（详见 [THREAT-MODEL.md](./THREAT-MODEL.md)）。
 - **v1.8.0** — 灌料按压形状检测（bh.ring_stuffing）：最后一个钉住洞（ring-stuffing-cdp，trusted 通道灌料）闭合；灌料节奏本身成为检测信号。
 

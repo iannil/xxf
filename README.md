@@ -7,11 +7,11 @@ English | [简体中文](./README.zh-CN.md)
 [![CI](https://github.com/iannil/xxf/actions/workflows/ci.yml/badge.svg)](https://github.com/iannil/xxf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/iannil/xxf?style=flat-square)](https://github.com/iannil/xxf/stargazers)
-[![Version: v1.8.0](https://img.shields.io/badge/version-v1.8.0-3178c6?style=flat-square)](./package.json)
+[![Version: v1.9.0](https://img.shields.io/badge/version-v1.9.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![Client Gzip: 21.4 kB](https://img.shields.io/badge/client%20gzip-21.4%20kB-0284c7?style=flat-square)](#verified-benchmarks)
 [![Server Gzip: 12.4 kB](https://img.shields.io/badge/server%20gzip-12.4%20kB-0284c7?style=flat-square)](#verified-benchmarks)
-[![Tests: 162 Passing](https://img.shields.io/badge/tests-162%20passing-22c55e?style=flat-square)](#verified-benchmarks)
+[![Tests: 178 Passing](https://img.shields.io/badge/tests-178%20passing-22c55e?style=flat-square)](#verified-benchmarks)
 
 ![XXF v1.1 Risk Lab catching a white-noise slider bot and verifying signed risk headers](./assets/demo-preview.png)
 
@@ -74,6 +74,8 @@ const res = await verifyRiskHeaders(
 const drift = compareFingerprints(prevFp, res.tokens.ua!.payload!.fp);
 // → { similarity: 0.92, matched: [...], changed: ['screen'], sameDeviceLikelihood: 'high' }
 ```
+
+> **P0 requirement (production):** integrate with `profile: 'production'` + a custom `secretKey` + server-side `verifyRiskHeaders`. The default key is publicly exported — without configuration, tokens are forgeable by anyone holding the page bundle (lab profile warns; production profile refuses to init). Higher tier: session-derived keys keep the master secret off the bundle — see [Session-derived keys](#session-derived-keys-production-deployment).
 
 ### 3. Drop-in `<script>` with build-time secret injection (strict CSP-safe)
 
@@ -141,7 +143,7 @@ Self-reported measurements on **2026-12-19** (Node 24 / Apple Silicon & GitHub A
 |---|---|---|
 | **Clean full build** (`sdk` + `client/server` + `demo` + `obfuscated`) | `~38 ms` | `npm run build:all -- --clean` |
 | **Bundle size (gzip)** | `./client` `21.4 kB` · `./server` `12.4 kB` · IIFE `25.6 kB` · obfuscated `26.3 kB` | `npm run build:all` |
-| **Unit, PBT, 500-drag fuzz & invariants** | `16` files / `162` passing (Node 20, 22, 24) | `npm test` |
+| **Unit, PBT, 500-drag fuzz & invariants** | `17` files / `178` passing (Node 20, 22, 24) | `npm test` |
 | **Adversarial TPR / FPR matrix (incl. real DOM event replays)** | `0.0% FPR` (`0/11` benign) · `100.0% TPR` (`15/15` attacks) | `npm run bench:detection` |
 | **Real red-team matrix (live Playwright/CDP)** | `14/14` gate — 11 attack scenarios all closed live · v1.7.0 closed ring-stuffing-dom / entropy-dilution, v1.8.0 closed ring-stuffing-cdp (press-shape detection), see [THREAT-MODEL.md](THREAT-MODEL.md) · 2 humanized controls (mouse + touch): `0` behavioral codes · 1 flood control (FPR sentinel): `0` behavioral codes | `npm run redteam:browsers` |
 | **Cross-browser E2E** (CI desktop + mobile touch) | `24` checks across Chromium, Firefox & WebKit (`0` hover false positives) | `npm run e2e:browsers` |
@@ -174,6 +176,20 @@ Benchmark an AI browser agent against live detection:
 
 ## Security Boundary & Rollout
 
+### Session-derived keys (production deployment)
+
+The master key `serverSecret` stays on the server only; the client holds a session key derived per time window, rotating the master key does not affect already-deployed pages, and there is zero server-side key storage:
+
+1. The app backend provides a key-issuance endpoint: request `{ appKey, nc }` → the server calls `issueSessionKey({ serverSecret, appKey, nc })` → returns `{ sessionKey, kid, expiresAt }`;
+2. Client: `createRiskSDK({ secretKey: sessionKey, keyId: kid, profile: 'production' })` — engine helpers attach the `xxf-kid` header automatically (**hand-rolled header apps must add the header themselves**);
+3. Server: `verifyRiskHeaders(headers, {}, { deriveSession: { serverSecret } })` — re-derives the key from the kid and verifies all three tokens; an expired window (`windowMs` default 30 min, `skewMs` default 5 min) rejects the request as a whole;
+4. Generate `nc` as hex from `crypto.getRandomValues(new Uint8Array(16))`; different `nc` values within the same window yield different keys (the granularity for per-kid rate-limiting/observability);
+5. On receiving "Session key window out of range" → the app re-requests the issuance endpoint for a fresh session key.
+
+Honest boundary: the issuance endpoint is public, so attackers can just as well fetch keys and mint tokens — client-side minting capability is not eliminated by this mechanism; the gains are operational (rotation / per-kid rate-limiting / observability / per-window invalidation).
+
+Note: requests carrying two conflicting `xxf-kid` header values are rejected with a duplicate-header error even when `deriveSession` is not configured — the duplicate check is unconditional.
+
 - **Browser trust boundary:** Any static `secretKey` embedded in client JS (even build-time injected and RC4-obfuscated) can be extracted via DevTools or instrumentation. Client signing + server `verifyRiskHeaders` provide integrity, key rotation, challenge/scene binding, and replay defense—not unforgeability against a reverse engineer who extracts the client key.
 - **Use TTL-backed nonce stores:** Never pass an unbounded `seenNonces: new Set()` in long-running servers; use `verifyRiskHeaders` / `decodeTokenAsync` with Redis `SET NX PX` or an expiring DB key.
 - **Start in shadow mode:** Log `verdict.codes` and `botScore` alongside IP/session/rate-limit signals first, tune weights via `RiskPolicy`, rotate keys via `{ k2, k1 }`, and call `sdk.resetBehavior()` on SPA route or account switches.
@@ -196,6 +212,7 @@ Released under the [MIT License](./LICENSE).
 
 ## Version History
 
+- **v1.9.0** — key-management hardening: explicit default-secretKey warnings (P0) + session-derived keys (issueSessionKey + deriveSession, master secret off the bundle, zero server-side key storage, per-kid rate-limiting/observability/rotation).
 - **v1.7.0** — tracker trust gate + trailing-window entropy: two event-flood laundering holes closed (`ring-stuffing-dom` / `entropy-dilution`); `ring-stuffing-cdp` stays pinned (see [THREAT-MODEL.md](./THREAT-MODEL.md)).
 - **v1.8.0** — ring-stuffing press-shape detection (bh.ring_stuffing): the last pinned hole (ring-stuffing-cdp, trusted-channel stuffing) closed; stuffing cadence is now itself the signal.
 

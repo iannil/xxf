@@ -30,7 +30,7 @@
 | ACCEPTED | 熵尾窗内持续灌料(恒定高频注入)仍可稀释——需与机械拖动并存,自身可检出;暂不追 |
 
 ### T3 — 密钥提取者
-可伪造一切签名内容。剩余约束全部是运营面:nonce 重放一次性、scene/challenge/bind 绑定、`maxAgeMs` 时间窗、部署方边缘限流、`enableCdpConsoleProbe: true` 高安全场景 opt-in。结构性改进(会话派生密钥,主密钥离开 bundle)为挂起路线。
+可伪造一切签名内容。剩余约束全部是运营面:nonce 重放一次性、scene/challenge/bind 绑定、`maxAgeMs` 时间窗、部署方边缘限流、`enableCdpConsoleProbe: true` 高安全场景 opt-in。结构性改进(会话派生密钥,主密钥离开 bundle)已于 v1.9.0 落地:issueSessionKey + verifyRiskHeaders deriveSession(xxf-kid 明文头与密文 kid 由既有 keyId 交叉校验绑定);诚实边界不变——发 key 端点公开,客户端铸造能力不消灭,收益在运营面(轮换 / 按 kid 限流 / 观测 / 按窗失效)。
 
 ## 3. mouse/touch 语义表
 
@@ -50,4 +50,4 @@
 - 按压形状检测(bh.ring_stuffing)豁免面:touch/pen、settle ≥100ms、密度 <3、非 trusted 按下。FP 残余(如实记账):dtCv 基于事件时间间隔,浏览器按 rAF 节拍合并 pointermove——匀速扫动 + 立即按压(flick-then-click)可产生规则间隔并满足三条件;爆炸半径有界——孤立码 15 < suspiciousThreshold 25(risk.ts)→ ALLOWED,不触发升级;实证面 bench 0/11 与跨浏览器 e2e 全绿。高轮询真鼠标(1000Hz)不构成额外 FP 面(速率不参与谓词)。
 - touch 自适应合成残余:平滑曲率 y + 抖动 x + 均匀 dt 的 touch 机器人可逃脱 dt 系(已 mouse-only)与几何系检测——ACCEPTED-bounded,与 mouse 上伪造 dtCv ≥ 0.08 同级(需主动合成自洽数据)。
 - ACCEPTED 残余:`bh.bh` 盲信任(原始事件流超 token 预算;客户端 tracker + 服务端 slider 重导分层覆盖主要画像)。
-- 挂起路线:会话派生密钥(`sessionKey = HMAC(serverSecret, appKey ‖ 时间窗 ‖ nc)`,bundle 不含主密钥;收益在运营面——轮换/限流/观测——检测面提升有限,发 key 端点天然公开)。
+- 已落地(v1.9.0):会话派生密钥——sessionKey = HMAC(serverSecret, 'xxf-session-v1:' ‖ appKey ‖ windowStart ‖ nc),bundle 不含主密钥,服务端零密钥存储;发 key 端点天然公开 → 客户端铸造能力不消灭(边界保留),收益在运营面:轮换/按 kid 限流/观测/按窗失效。
