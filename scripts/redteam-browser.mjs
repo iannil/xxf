@@ -525,7 +525,11 @@ async function runTouchDragSlider({ browser, url }) {
     x: t.x + (usable * i) / 30,
     y: t.y + (i % 2 === 0 ? -2 : 2)
   }));
-  await cdpTouchDrag(cdp, pts, () => 16);
+  // uniform 200ms dt. 16ms straddles UNIFORM_DT_CV_THRESHOLD by accident: dt = sleep +
+  // CDP round-trip (~17ms absolute jitter, sometimes ~0), so dtCv ≈ jitter/mean — 0.019
+  // (both anomalies, humanScore 38) to 0.094 (zero anomalies, humanScore 100) on
+  // byte-identical runs (report §10). 200ms pins dtCv ≈ 0.03-0.04 << 0.08 deterministically.
+  await cdpTouchDrag(cdp, pts, () => 200);
   await waitBehaviorStable(page);
   const snap = await page.evaluate(() => window.__RT_API__.getSnapshot());
   const challenge = 'rt-ch-touch-drag';
