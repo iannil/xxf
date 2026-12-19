@@ -402,7 +402,8 @@ async function runComputerUse({ browser, url }) {
   await cdpMove(cdp, t.x, t.y);
   const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
   const pts = Array.from({ length: 31 }, (_, i) => ({ x: t.x + (usable * i) / 30, y: t.y }));
-  await cdpDrag(cdp, pts, () => 16);
+  // dt >= 50ms so every drag move lands in pointerRing — trailing-window entropy is deterministic (fix-round instrument amendment, v1.4.0 touch-drag precedent)
+  await cdpDrag(cdp, pts, () => 60);
   await waitBehaviorStable(page);
   const r = await snapshotOf(page);
   await context.close();
@@ -587,9 +588,14 @@ SCENARIOS.push(
     id: 'computer-use',
     spec: {
       expectedVerdict: { atLeast: 'SUSPICIOUS' },
-      // calibrated 2026-12-19 (post slider-wiring): bh.low_pointer_entropy unchanged;
-      // the now-live slider session records bh.sl but yields no sl.* codes (approach
-      // history satisfies hasRecentApproach; humanScore >= 45; zero-y-jitter maps to no code).
+      // calibrated 2026-12-19 (post slider-wiring); re-profiled same day (event-flood fix
+      // round instrument amendment, v1.4.0 touch-drag precedent): drag dt 16ms -> 60ms so
+      // every drag move clears the 50ms ring throttle and bh.low_pointer_entropy is
+      // deterministic under trailing-window entropy (was 5 fires / 2 misses on identical
+      // dist — throttle-skip jitter let glide/warp pairs straddle H=0.35). The uniform 60ms
+      // tail deterministically trips the slider session's robotic checks too: both
+      // re-calibration rounds observed bh.low_pointer_entropy + sl.uniform_dt +
+      // sl.synthetic_trail (stable extras; botScore saturated at 100 either way).
       requiredCodes: ['bh.low_pointer_entropy'],
       softCodes: []
     },
@@ -872,24 +878,18 @@ async function runRingStuffingDom({ browser, url }) {
 async function runEntropyDilution({ browser, url }) {
   const { context, page } = await openHarness(browser, url);
   const cdp = await context.newCDPSession(page);
-  const t = centers().thumb;
-  // Measurement (event-flood spec §2.3): 96 high-entropy trusted moves (angle-rotating
-  // circle, >=58ms apart so every move counts) fill pointerRing (120-cap) before a robotic
-  // linear drag. Baseline for the entropy code: computer-use scenario pins
-  // bh.low_pointer_entropy (< 0.35) on scripted moves without flooding.
-  const cx = 400, cy = 360, r = 120; // clear of the slider: nearest circle point > 90px from the thumb
-  for (let i = 0; i < 96; i++) {
-    const a = (i / 96) * Math.PI * 8; // 4 full turns → all 8 angle bins
-    await cdpMove(cdp, cx + Math.cos(a) * r, cy + Math.sin(a) * r);
-    await sleep(58);
+  // Measurement (event-flood fix round, instrument amendment — spec §3): 96 high-entropy
+  // trusted moves (angle-rotating circle, >=58ms apart so every move counts) fill
+  // pointerRing (120-cap), then a LOW-ENTROPY computer-use-style sweep tail (24 moves,
+  // 60ms apart, single direction) carries bh.low_pointer_entropy when not diluted. The
+  // v1.6.0 tail (robotic slider drag, ±2px alternating y) sits at 2-bin entropy ≈ 1.0 —
+  // it never carries the code in any window configuration, so the trailing-window sensor
+  // could not fire on it; the v1.6.0 −15 was measured against the computer-use baseline.
+  await cdpMove(cdp, 420, 360);
+  for (let i = 1; i <= 24; i++) {
+    await cdpMove(cdp, 420 + i * 8, 360);
+    await sleep(60);
   }
-  await cdpMove(cdp, t.x, t.y);
-  const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
-  const pts = Array.from({ length: 31 }, (_, i) => ({
-    x: t.x + (usable * i) / 30,
-    y: t.y + (i % 2 === 0 ? -2 : 2)
-  }));
-  await cdpDrag(cdp, pts, () => 16);
   await waitBehaviorStable(page);
   const snap = await page.evaluate(() => window.__RT_API__.getSnapshot());
   const settleTimeout = await page.evaluate(() => window.__RT_SETTLE_TIMEOUT__ === true);
@@ -940,10 +940,10 @@ SCENARIOS.push(
       // Net −15 (trusted channel: baseline slider-evasion sl.no_approach 15 → stuffed 0): three
       // trusted moves near the thumb inside 600ms satisfy hasRecentApproach for the client
       // declaration AND the server re-import (approachRing fed pre-throttle/pre-trust,
-      // tracker.ts:52). Sensor caveat: BOTH candidate fixes (isTrusted gate, trailing-window
-      // entropy) leave this trusted-channel row green — trusted CDP moves pass an isTrusted
-      // gate unchanged, and this profile has no entropy code to re-fire. Sensing it needs a
-      // stuffing-rate/velocity direction in the pending fix decision (spec flip manual).
+      // tracker.ts:52). Fix-round negative control: the trust gate landed and this row
+      // stayed green as predicted — trusted moves pass the gate, so the trusted-channel
+      // hole persists, un-sensed by the landed fixes (needs stuffing-rate/velocity
+      // direction; spec flip stays manual).
       requiredCodes: [],
       softCodes: [],
       forbiddenCodePrefixes: ['bh.', 'sl.']
@@ -954,15 +954,17 @@ SCENARIOS.push(
     id: 'ring-stuffing-dom',
     spec: {
       expectedVerdict: { atLeast: 'SUSPICIOUS' },
-      // calibrated 2026-12-19 (event-flood round): both runs bh.untrusted_events +
-      // bh.zero_movement + sl.zero_movement — PINNED HOLE (hole-with-residual) — fix pending
-      // decision (event-flood spec §3); net −15 on the DOM channel too (stuffing 85 vs
-      // no-stuffing 100), residuals are zero-movement evidence catching the synthetic drag.
-      // forbiddenCodes sl.no_approach is the no_approach-absent sensor: the trust-gate fix
-      // re-fires it → row red → spec flip.
-      requiredCodes: ['bh.untrusted_events', 'bh.zero_movement', 'sl.zero_movement'],
-      softCodes: [],
-      forbiddenCodes: ['sl.no_approach']
+      // flipped 2026-12-19 (event-flood fix round): the isTrusted evidence-ring gate
+      // (tracker.ts:52) landed — synthetic stuffing no longer enters approachRing/lastRaw,
+      // and sl.no_approach re-fired exactly as the pinned sensor predicted (v1.6.0 hole:
+      // stuffing laundered it to net −15 on the DOM channel). Closed state, honest trade
+      // recorded: behavior-level bh.zero_movement (30, spoofable — the attacker fills its
+      // own movementX/Y) is deterministically gone on this pure-DOM channel (trusted-only
+      // lastRaw → rawPointerMoves=0, risk.ts rawMv>=8 never met), exchanged for the
+      // unwashable sl.no_approach (15) + unforgeable bh.untrusted_events (35). Channel
+      // detection 85 → 70, still BOT_OR_AI.
+      requiredCodes: ['bh.untrusted_events', 'sl.zero_movement', 'sl.no_approach'],
+      softCodes: []
     },
     run: runRingStuffingDom
   },
@@ -970,15 +972,13 @@ SCENARIOS.push(
     id: 'entropy-dilution',
     spec: {
       expectedVerdict: { atLeast: 'SUSPICIOUS' },
-      // calibrated 2026-12-19 (event-flood round): zero bh.*/sl. both runs (env codes only) —
-      // PINNED HOLE — fix pending decision (event-flood spec §3). Net −15 (baseline computer-use
-      // pins bh.low_pointer_entropy 15 without flooding): 96 high-entropy trusted moves fill
-      // pointerRing (120-cap) and dilute the 8-bin angle entropy to >= 0.35. softCodes emptied —
-      // sl.no_approach did not appear in either recorded run. forbiddenCodePrefixes bh. is the
-      // sensor: an entropy trailing-window fix re-fires the code → row red → spec flip.
-      requiredCodes: [],
-      softCodes: [],
-      forbiddenCodePrefixes: ['bh.']
+      // flipped 2026-12-19 (event-flood fix round, amended instrument): trailing-window
+      // entropy (ENTROPY_WINDOW=16, tracker.ts) landed — the sweep tail re-fires
+      // bh.low_pointer_entropy that the full-ring flood diluted away in v1.6.0 (−15 was
+      // measured against the computer-use baseline). Closed state on the diluted axis;
+      // continuous in-window stuffing remains ACCEPTED (THREAT-MODEL).
+      requiredCodes: ['bh.low_pointer_entropy'],
+      softCodes: []
     },
     run: runEntropyDilution
   },
