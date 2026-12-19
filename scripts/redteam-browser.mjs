@@ -507,6 +507,15 @@ async function runSliderEvasion({ browser, url }) {
 
 async function runTouchDragSlider({ browser, url }) {
   const { context, page } = await openHarness(browser, url);
+  // Real sliders set touch-action:none (without it the browser claims the drag for
+  // scrolling and pointercancel starves the pointerup — measured artifact, see
+  // task-1-report §8). Scenario-local injection; shared harness page untouched.
+  await page.evaluate(() => {
+    for (const id of ['rt-slider-thumb', 'rt-slider-track']) {
+      const el = document.getElementById(id);
+      if (el) el.style.touchAction = 'none';
+    }
+  });
   const cdp = await context.newCDPSession(page);
   const t = centers().thumb;
   const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
@@ -551,9 +560,14 @@ async function runSyntheticTap({ browser, url }) {
   const { context, page } = await openHarness(browser, url);
   await waitBehaviorStable(page);
   const t = centers().btn;
-  // DOM-level synthetic bot: untrusted pointer events (isTrusted=false), instant, no approach.
+  const cdp = await context.newCDPSession(page);
+  // Trusted reference position far from the button (>320px), then an untrusted
+  // synthetic jump+tap: the move is the teleport candidate (dt<=30ms, dist>320,
+  // no movementX needed), the down/up complete the DOM-level bot click.
+  await cdpMove(cdp, 20, 710);
   await page.evaluate(({ x, y }) => {
     const target = document.elementFromPoint(x, y) ?? document.body;
+    target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y, pointerType: 'mouse' }));
     target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, pointerType: 'mouse', buttons: 1 }));
     target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x, clientY: y, pointerType: 'mouse' }));
   }, { x: t.x, y: t.y });
