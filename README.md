@@ -7,7 +7,7 @@ English | [简体中文](./README.zh-CN.md)
 [![CI](https://github.com/iannil/xxf/actions/workflows/ci.yml/badge.svg)](https://github.com/iannil/xxf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/iannil/xxf?style=flat-square)](https://github.com/iannil/xxf/stargazers)
-[![Version: v1.5.0](https://img.shields.io/badge/version-v1.5.0-3178c6?style=flat-square)](./package.json)
+[![Version: v1.6.0](https://img.shields.io/badge/version-v1.6.0-3178c6?style=flat-square)](./package.json)
 [![Runtime Deps: 0](https://img.shields.io/badge/runtime%20deps-0-22c55e?style=flat-square)](./package.json)
 [![Client Gzip: 21.4 kB](https://img.shields.io/badge/client%20gzip-21.4%20kB-0284c7?style=flat-square)](#verified-benchmarks)
 [![Server Gzip: 12.4 kB](https://img.shields.io/badge/server%20gzip-12.4%20kB-0284c7?style=flat-square)](#verified-benchmarks)
@@ -143,7 +143,7 @@ Self-reported measurements on **2026-12-19** (Node 24 / Apple Silicon & GitHub A
 | **Bundle size (gzip)** | `./client` `21.4 kB` · `./server` `12.4 kB` · IIFE `25.6 kB` · obfuscated `26.3 kB` | `npm run build:all` |
 | **Unit, PBT, 500-drag fuzz & invariants** | `16` files / `154` passing (Node 20, 22, 24) | `npm test` |
 | **Adversarial TPR / FPR matrix (incl. real DOM event replays)** | `0.0% FPR` (`0/11` benign) · `100.0% TPR` (`15/15` attacks) | `npm run bench:detection` |
-| **Real red-team matrix (live Playwright/CDP)** | `10/10` gate — 8 attack scenarios flagged · 2 humanized controls (mouse + touch): `0` behavioral codes | `npm run redteam:browsers` |
+| **Real red-team matrix (live Playwright/CDP)** | `14/14` gate — 11 attack scenarios (8 flagged live · 3 event-flood holes pinned: ring-stuffing / entropy-dilution, see [THREAT-MODEL.md](THREAT-MODEL.md)) · 2 humanized controls (mouse + touch): `0` behavioral codes · 1 flood control (FPR sentinel): `0` behavioral codes | `npm run redteam:browsers` |
 | **Cross-browser E2E** (CI desktop + mobile touch) | `24` checks across Chromium, Firefox & WebKit (`0` hover false positives) | `npm run e2e:browsers` |
 
 See [THREAT-MODEL.md](THREAT-MODEL.md) for adversary tiers (T0-T3), the evidence/claim matrix, and mouse/touch semantics.
