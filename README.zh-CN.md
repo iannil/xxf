@@ -182,9 +182,10 @@ npm run prepublishOnly
 
 1. 应用后端提供发 key 端点:请求 `{ appKey, nc }` → 服务端调 `issueSessionKey({ serverSecret, appKey, nc })` → 返回 `{ sessionKey, kid, expiresAt }`;
 2. 客户端 `createRiskSDK({ secretKey: sessionKey, keyId: kid, profile: 'production' })` —— engine 组头自动附带 `xxf-kid` 头(**手拼头的应用需自行附带该头**);
-3. 服务端 `verifyRiskHeaders(headers, {}, { deriveSession: { serverSecret } })` —— 从 kid 重导并校验三 token,窗过期(`windowMs` 缺省 30 分钟,容差 `skewMs` 缺省 5 分钟)整体拒收;
+3. 服务端 `verifyRiskHeaders(headers, {}, { deriveSession: { serverSecret } })` —— 从 kid 重导并校验三 token,窗过期(`windowMs` 缺省 30 分钟,容差 `skewMs` 缺省 5 分钟)整体拒收; 多应用共享同一 serverSecret 时,务必同时传 expectedAppKey,防止跨应用 token 在窗内重放。
 4. `nc` 用 `crypto.getRandomValues(new Uint8Array(16))` 转 hex 生成;同一窗口不同 `nc` 得到不同密钥(按 kid 限流/观测的粒度);
 5. 收到「Session key window out of range」→ 应用重新请求发 key 换新会话密钥。
+6. 不走 header 信封的独立 decodeToken 调用方:用 parseSessionKid(kid) 取出窗起点自行比较活动性(窗界 [windowStart − skewMs, windowStart + windowMs + skewMs]),再用 deriveSessionKey(serverSecret, kid) 重导后作为 secretKey 传入。
 
 诚实边界:发 key 端点公开,攻击者同样能取 key 铸 token——客户端铸造能力不被本机制消灭;收益在运营面(轮换 / 按 kid 限流 / 观测 / 按窗失效)。
 
@@ -213,8 +214,8 @@ npm run prepublishOnly
 ## 版本记录
 
 - **v1.9.0** — 密钥管理加固:默认密钥显式警告(P0)+ 会话派生密钥(issueSessionKey + deriveSession,主密钥离开 bundle,服务端零密钥存储,按 kid 限流/观测/轮换)。
-- **v1.7.0** — tracker 信任门 + 熵尾窗：事件洪灌洗码两洞闭合（`ring-stuffing-dom` / `entropy-dilution`），`ring-stuffing-cdp` 保持钉住（详见 [THREAT-MODEL.md](./THREAT-MODEL.md)）。
 - **v1.8.0** — 灌料按压形状检测（bh.ring_stuffing）：最后一个钉住洞（ring-stuffing-cdp，trusted 通道灌料）闭合；灌料节奏本身成为检测信号。
+- **v1.7.0** — tracker 信任门 + 熵尾窗：事件洪灌洗码两洞闭合（`ring-stuffing-dom` / `entropy-dilution`），`ring-stuffing-cdp` 保持钉住（详见 [THREAT-MODEL.md](./THREAT-MODEL.md)）。
 
 ---
 

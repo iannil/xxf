@@ -182,9 +182,10 @@ The master key `serverSecret` stays on the server only; the client holds a sessi
 
 1. The app backend provides a key-issuance endpoint: request `{ appKey, nc }` → the server calls `issueSessionKey({ serverSecret, appKey, nc })` → returns `{ sessionKey, kid, expiresAt }`;
 2. Client: `createRiskSDK({ secretKey: sessionKey, keyId: kid, profile: 'production' })` — engine helpers attach the `xxf-kid` header automatically (**hand-rolled header apps must add the header themselves**);
-3. Server: `verifyRiskHeaders(headers, {}, { deriveSession: { serverSecret } })` — re-derives the key from the kid and verifies all three tokens; an expired window (`windowMs` default 30 min, `skewMs` default 5 min) rejects the request as a whole;
+3. Server: `verifyRiskHeaders(headers, {}, { deriveSession: { serverSecret } })` — re-derives the key from the kid and verifies all three tokens; an expired window (`windowMs` default 30 min, `skewMs` default 5 min) rejects the request as a whole; When multiple apps share one serverSecret, always pass expectedAppKey as well to prevent cross-app token replay within the window.
 4. Generate `nc` as hex from `crypto.getRandomValues(new Uint8Array(16))`; different `nc` values within the same window yield different keys (the granularity for per-kid rate-limiting/observability);
 5. On receiving "Session key window out of range" → the app re-requests the issuance endpoint for a fresh session key.
+6. Standalone decodeToken callers not using the header envelope: parse the kid with parseSessionKid(kid) and compare window activity yourself (acceptance band [windowStart − skewMs, windowStart + windowMs + skewMs]), then re-derive with deriveSessionKey(serverSecret, kid) and pass the result as secretKey.
 
 Honest boundary: the issuance endpoint is public, so attackers can just as well fetch keys and mint tokens — client-side minting capability is not eliminated by this mechanism; the gains are operational (rotation / per-kid rate-limiting / observability / per-window invalidation).
 
@@ -213,8 +214,8 @@ Released under the [MIT License](./LICENSE).
 ## Version History
 
 - **v1.9.0** — key-management hardening: explicit default-secretKey warnings (P0) + session-derived keys (issueSessionKey + deriveSession, master secret off the bundle, zero server-side key storage, per-kid rate-limiting/observability/rotation).
-- **v1.7.0** — tracker trust gate + trailing-window entropy: two event-flood laundering holes closed (`ring-stuffing-dom` / `entropy-dilution`); `ring-stuffing-cdp` stays pinned (see [THREAT-MODEL.md](./THREAT-MODEL.md)).
 - **v1.8.0** — ring-stuffing press-shape detection (bh.ring_stuffing): the last pinned hole (ring-stuffing-cdp, trusted-channel stuffing) closed; stuffing cadence is now itself the signal.
+- **v1.7.0** — tracker trust gate + trailing-window entropy: two event-flood laundering holes closed (`ring-stuffing-dom` / `entropy-dilution`); `ring-stuffing-cdp` stays pinned (see [THREAT-MODEL.md](./THREAT-MODEL.md)).
 
 ---
 
