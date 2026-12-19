@@ -156,7 +156,14 @@ const E2E_HTML = `<!doctype html>
         checks.destroyUnmountedFacade = true;
         checks.prodDefaultHidesSnapshotOracle = true;
       }
-      checks.zeroErrorsAndWarnings = window.__E2E_METRICS__.pageErrors.length === 0 && window.__E2E_METRICS__.consoleErrors.length === 0 && window.__E2E_METRICS__.consoleWarnings.length === 0;
+      // v1.9.0 key-mgmt arc: the engine/decoder default-secretKey warnings are the
+      // intentional P0 product signal (README "P0 requirement" section) and this lab
+      // page runs a default-key SDK by design — those two prefixes are expected here.
+      // Any other warning (or ANY error/pageError) still fails the gate.
+      // (startsWith, not a regex: this file is a template literal — \[ would cook to [.)
+      const isP0SecretWarn = (w) => w.startsWith('[xxf] Using the default secretKey') || w.startsWith('[xxf] Verifying with the default secretKey');
+      const unexpectedWarnings = window.__E2E_METRICS__.consoleWarnings.filter((w) => !isP0SecretWarn(w));
+      checks.zeroErrorsAndWarnings = window.__E2E_METRICS__.pageErrors.length === 0 && window.__E2E_METRICS__.consoleErrors.length === 0 && unexpectedWarnings.length === 0;
 
       const allPassed = Object.values(checks).every(Boolean);
       const summary = {
