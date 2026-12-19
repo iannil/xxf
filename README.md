@@ -99,7 +99,7 @@ Works out of the box? ⭐ [Star `iannil/xxf`](https://github.com/iannil/xxf) —
 ## Key Features
 
 - **Catch stealth AI & OS computer-use agents** — flags `webdriver` own-property & prototype getter/API hooks, V8/Gecko engine-vs-UA contradictions, CDP `Runtime.enable`, GPU-vs-OS, UA-vs-Client-Hints, bidirectional OS-vs-font & zero-peripheral contradictions, OS single-hop cursor warps, `<=5ms` click holds, zero hover dwell, programmatic zero-wheel scrolls, CDP `insertText` / untrusted plain `Event('input')`, and white-noise evasion sliders.
-- **Stop blocking real mobile, Safari, and desktop reading users** — exempts touch/pen taps, desktop hover-pause-then-click reading pauses, MacBook Safari trackpad tap-to-click, Safari/Firefox 1ms clocks, password-manager autofill, and dual-monitor window blur.
+- **Stop blocking real mobile, Safari, and desktop reading users** — exempts touch/pen taps, soft-keyboard (IME) key holds, desktop hover-pause-then-click reading pauses, MacBook Safari trackpad tap-to-click, Safari/Firefox 1ms clocks, password-manager autofill, and dual-monitor window blur.
 - **Keep device UIDs stable + stateless drift similarity** — separates hardware kernels (`screen`, `navigator`, `canvas`, `webgl`, `audio`) from dark-mode toggles, phone rotation, browser DPR zoom, Dock resize, minor UA patches, and farbling noise, paired with stateless `compareFingerprints()`.
 - **Production slimming, zero audio hijack & hidden scoring oracle** — production mode uses `OfflineAudioContext` + `DynamicsCompressorNode`, zero-DOM Canvas font probing, omits bulky `dataUrl`/`waveformPreview`, supports `nonBlockingCollectors`, and hides `window.__xxfModule.getSnapshot` by default so agents cannot read live scores. It also supports `enableCdpConsoleProbe: true` for high-security scenes (payment confirmation pages etc.): the CDP Runtime.enable side-channel probe (`auto.cdp_runtime`, 45 pts) stays off in production by default because real developers with DevTools open would trip it.
 - **Fail-closed server verification & HTTP↔JS cross-layer checks** — pure-TS SHA-256-CTR + 128-bit HMAC-SHA256 + CRC32 with 16 KB `maxTokenBytes` CPU DoS guard, `{ k2, k1 }` key rotation, HTTP header vs JS environment verification, independent `ua.am` bitmask reconciliation, `persistedUid` drift surfacing, Redis replay defense, and slider trail recomputation.
@@ -139,7 +139,7 @@ flowchart LR
 
 ## Verified Benchmarks
 
-Self-reported measurements on **2026-12-19** (Node 24 / Apple Silicon & GitHub Actions `ubuntu-latest` CI):
+Self-reported measurements on **2026-12-20** (Node 24 / Apple Silicon & GitHub Actions `ubuntu-latest` CI):
 
 | Metric | Result | Reproducible Command |
 |---|---|---|
@@ -150,7 +150,7 @@ Self-reported measurements on **2026-12-19** (Node 24 / Apple Silicon & GitHub A
 | **Real red-team matrix (live Playwright/CDP)** | `14/14` gate — 11 attack scenarios all closed live · v1.7.0 closed ring-stuffing-dom / entropy-dilution, v1.8.0 closed ring-stuffing-cdp (press-shape detection), see [THREAT-MODEL.md](THREAT-MODEL.md) · 2 humanized controls (mouse + touch): `0` behavioral codes · 1 flood control (FPR sentinel): `0` behavioral codes | `npm run redteam:browsers` |
 | **Cross-browser E2E** (CI desktop + mobile touch) | `24` checks across Chromium, Firefox & WebKit (`0` hover false positives) | `npm run e2e:browsers` |
 
-See [THREAT-MODEL.md](THREAT-MODEL.md) for adversary tiers (T0-T3), the evidence/claim matrix, and mouse/touch semantics.
+See [THREAT-MODEL.md](THREAT-MODEL.md) for adversary tiers (T0-T3), the evidence/claim matrix, mouse/touch semantics, and the 2026-12-20 production-readiness audit.
 
 ---
 
@@ -194,6 +194,7 @@ Honest boundary: the issuance endpoint is public, so attackers can just as well 
 Note: requests carrying two conflicting `xxf-kid` header values are rejected with a duplicate-header error even when `deriveSession` is not configured — the duplicate check is unconditional.
 
 - **Browser trust boundary:** Any static `secretKey` embedded in client JS (even build-time injected and RC4-obfuscated) can be extracted via DevTools or instrumentation. Client signing + server `verifyRiskHeaders` provide integrity, key rotation, challenge/scene binding, and replay defense—not unforgeability against a reverse engineer who extracts the client key.
+- **npm publish surface:** `files` excludes `dist/sdk/**/*.map` — the published tarball ships no sourcemaps (local builds still emit them for debugging); plain JS remains readable.
 - **Use TTL-backed nonce stores:** Never pass an unbounded `seenNonces: new Set()` in long-running servers; use `verifyRiskHeaders` / `decodeTokenAsync` with Redis `SET NX PX` or an expiring DB key.
 - **Start in shadow mode:** Log `verdict.codes` and `botScore` alongside IP/session/rate-limit signals first, tune weights via `RiskPolicy`, rotate keys via `{ k2, k1 }`, and call `sdk.resetBehavior()` on SPA route or account switches.
 - **Privacy & cleanup:** Disclose telemetry in your privacy policy, respect `consent: false` / `disabledCollectors`, and call `sdk.releaseAudio()` or `sdk.destroy()` when audio capture is no longer needed.
@@ -215,7 +216,7 @@ Released under the [MIT License](./LICENSE).
 
 ## Version History
 
-- **v1.11.0** — Real-device touch FPR evidence: 42 reps of genuine finger gestures on physical hardware (Redmi K60 Pro / Android 15 / Mi Browser) across four families under a pre-registered FP rule — A/B/C 32/32 zero behavior codes, D 10/10 `bh.zero_key_hold` (systematic soft-keyboard detection defect; 10 hits triangulated, fix-arc proposal in [THREAT-MODEL.md](./THREAT-MODEL.md)). Closes the v1.5.0 harness limitation; adds a dev-only measurement harness (never in CI).
+- **v1.11.0** — Real-device touch FPR evidence + soft-keyboard FP fix: 42 reps of genuine finger gestures on physical hardware (Redmi K60 Pro / Android 15 / Mi Browser) across four families under a pre-registered FP rule — A/B/C 32/32 zero behavior codes, D 10/10 `bh.zero_key_hold` (systematic IME defect, 10 hits triangulated). Fix: key-hold sampling is skipped under trusted touch/pen pointer modality or coarse-primary touch devices (`keyHoldSamples=0`, predicate and weight unchanged; 4 regression tests); real-device D-family retest is still pending. Also: `SDK_VERSION` unified with `package.json` (+ drift-guard test), published tarball excludes sourcemaps, and a production-readiness audit is recorded in [THREAT-MODEL.md](./THREAT-MODEL.md). Closes the v1.5.0 harness limitation; adds a dev-only measurement harness (never in CI).
 - **v1.10.0** — obfuscation-tier decision: after full measurement (gate matrix + RE probe), the RC4 fast tier stays default — data in the THREAT-MODEL ADR; size badges re-measured and backfilled.
 - **v1.9.0** — key-management hardening: explicit default-secretKey warnings (P0) + session-derived keys (issueSessionKey + deriveSession, master secret off the bundle, zero server-side key storage, per-kid rate-limiting/observability/rotation).
 - **v1.8.0** — ring-stuffing press-shape detection (bh.ring_stuffing): the last pinned hole (ring-stuffing-cdp, trusted-channel stuffing) closed; stuffing cadence is now itself the signal.

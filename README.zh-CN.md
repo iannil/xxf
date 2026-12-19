@@ -99,7 +99,7 @@ npm run verify:obfuscated
 ## 核心特性
 
 - **不仅抓 Selenium，更抓隐身 AI 与 OS 级代理** — 检出 `webdriver` 自有属性与原型链 getter/API Hook、V8/Gecko 引擎与 UA 矛盾、CDP `Runtime.enable`、GPU↔OS / UA↔Client-Hints / 双向 OS↔字体 / 无外设组合矛盾、OS 级单跳瞬移、`<=5ms` 机械短按、零悬停瞬点、无滚轮程序化滚动、CDP `insertText` / 非受信任 `Event('input')` 填表，以及匀速 X + 高频反转 Y 白噪声滑块。
-- **不误杀移动端、Safari 与桌面阅读停顿真人** — 豁免触控/手写笔、桌面端「悬停按钮阅读停顿后点击」、MacBook Safari 触控板轻点、Safari/Firefox 1ms 粗时钟、密码管理器自动填充以及多屏窗口失焦。
+- **不误杀移动端、Safari 与桌面阅读停顿真人** — 豁免触控/手写笔、软键盘（IME）按键保持、桌面端「悬停按钮阅读停顿后点击」、MacBook Safari 触控板轻点、Safari/Firefox 1ms 粗时钟、密码管理器自动填充以及多屏窗口失焦。
 - **设备 UID 抗漂移 + 无状态指纹相似度比对** — `screen` / `navigator` / `canvas` / `webgl` / `audio` 稳定硬件核与深色模式、横竖屏、浏览器 DPR 缩放、Dock 调整、浏览器小版本升级及随机噪点（Farbling）解耦，并提供无状态 `compareFingerprints` 识别外接屏等局部变动。
 - **生产零音频占流、大对象瘦身与评分预言机隐藏** — 生产模式采用 `OfflineAudioContext` + `DynamicsCompressorNode`、零 DOM 侵入 Canvas 字体测宽、省略大体积 `dataUrl`/`waveformPreview`、支持 `nonBlockingCollectors` 加速 `ready()`，并默认隐藏 `window.__xxfModule.getSnapshot` 防止代理读取实时评分调参。另支持 `enableCdpConsoleProbe: true` 在高安全场景（支付确认页等无调试预期的页面）显式开启 CDP Runtime.enable 侧信道探针（45 分 `auto.cdp_runtime`）；默认生产关闭——开 DevTools 的真人开发者会误中该信号。
 - **服务端 Fail-Closed 联合验签与 HTTP↔JS 跨层校验** — 纯 TS SHA-256-CTR + 128-bit HMAC-SHA256 + CRC32，内置 16 KB `maxTokenBytes` 防 CPU DoS、`{ k2, k1 }` 密钥轮换、HTTP 头与 JS 环境跨层比对、`ua.am` 独立还原、`persistedUid` 漂移检测、Redis 防重放与滑块轨迹复算。
@@ -139,7 +139,7 @@ flowchart LR
 
 ## 实测基准与验证门禁
 
-以下数据自测于 **2026-12-19**（Node 24 / Apple Silicon 及 GitHub Actions `ubuntu-latest` CI）：
+以下数据自测于 **2026-12-20**（Node 24 / Apple Silicon 及 GitHub Actions `ubuntu-latest` CI）：
 
 | 指标 | 实测结果 | 复现命令 |
 |---|---|---|
@@ -150,7 +150,7 @@ flowchart LR
 | **真实红队矩阵（实时 Playwright/CDP）** | `14/14` 门禁 — 11 个攻击场景全部实时闭合 · v1.7.0 闭合 ring-stuffing-dom / entropy-dilution，v1.8.0 以按压形状检测闭合 ring-stuffing-cdp，见 [THREAT-MODEL.md](THREAT-MODEL.md) · 2 个人类化对照组（鼠标 + 触屏）`0` 行为码 · 1 个洪泛对照（FPR 哨兵）`0` 行为码 | `npm run redteam:browsers` |
 | **跨内核真机 E2E**（CI 桌面 + 移动端触控） | Chromium / Firefox / WebKit 均 `24` 项校验（触控误罚 `0`） | `npm run e2e:browsers` |
 
-详见 [THREAT-MODEL.md](THREAT-MODEL.md):对手分级(T0-T3)、证据/声明矩阵与 mouse/touch 语义表。
+详见 [THREAT-MODEL.md](THREAT-MODEL.md):对手分级(T0-T3)、证据/声明矩阵、mouse/touch 语义表与 2026-12-20 生产就绪审计。
 
 ---
 
@@ -194,6 +194,7 @@ npm run prepublishOnly
 另注:请求携带两个互相冲突的 `xxf-kid` 头值时,即使未配置 `deriveSession` 也会以重复头错误拒收(重复检查是无条件的)。
 
 - **浏览器侧信任边界：** 任何进入前端 JS 的静态 `secretKey`（即使经构建期注入和 RC4 混淆）均可被逆向提取。客户端签名 + 服务端 `verifyRiskHeaders` 提供传输完整性、密钥轮换、Challenge/场景绑定与防重放能力，但无法替代业务侧风控联防。
+- **npm 发布面：** `files` 排除 `dist/sdk/**/*.map` —— 发布 tarball 不携带 sourcemap（本地构建仍生成用于调试）；plain JS 本体仍可读。
 - **必须使用带 TTL 的防重放存储：** 长驻服务端切勿使用无界内存 `seenNonces: new Set()`，请接入 Redis `SET NX PX` 等带过期的外部存储。
 - **灰度观察先行：** 上线初期建议先以 shadow mode 记录 `verdict.codes` 与 `botScore`，结合 IP / 会话 / 频控通过 `RiskPolicy` 校准权重，通过 `{ k2, k1 }` 平滑轮换密钥，并在 SPA 切路由/切账号时调用 `sdk.resetBehavior()`。
 - **隐私与资源回收：** 按隐私政策披露采集行为，合理使用 `consent: false` 与 `disabledCollectors`，不再需要音频采集时调用 `sdk.releaseAudio()` 或 `sdk.destroy()`。
@@ -215,7 +216,7 @@ npm run prepublishOnly
 
 ## 版本记录
 
-- **v1.11.0** — 真机触控 FPR 实证:真人手指 × 物理设备（Redmi K60 Pro / Android 15 / Mi Browser）四类手势 42 次实测,预注册 FP 规则下 A/B/C 32/32 零行为码、D 族 10/10 命中 `bh.zero_key_hold`（软键盘系统性检测缺陷,10 项命中已三角化,修复 arc 提案见 [THREAT-MODEL.md](./THREAT-MODEL.md)）,v1.5.0 的 harness 局限闭环;新增 dev-only 真机测量 harness（不进 CI）。
+- **v1.11.0** — 真机触控 FPR 实证 + 软键盘误报修复:真人手指 × 物理设备（Redmi K60 Pro / Android 15 / Mi Browser）四类手势 42 次实测,预注册 FP 规则下 A/B/C 32/32 零行为码、D 族 10/10 命中 `bh.zero_key_hold`（软键盘系统性检测缺陷,10 项命中已三角化）。修复:`BehaviorTracker` 在受信任触控/手写笔指针模态或 coarse-primary 触屏设备上跳过 key-hold 采样（`keyHoldSamples=0`,谓词与权重不变;4 项回归测试）;真机 D 族复测待执行。另:`SDK_VERSION` 与 `package.json` 版本统一（+ 同步守护测试）、发布 tarball 排除 sourcemap,生产就绪审计记录于 [THREAT-MODEL.md](./THREAT-MODEL.md);v1.5.0 的 harness 局限闭环,新增 dev-only 真机测量 harness（不进 CI）。
 - **v1.10.0** — 混淆档位决策：全量实测（门禁矩阵 + RE 探针）后维持 RC4 快档，数据见 THREAT-MODEL ADR；体积徽章重测回填。
 - **v1.9.0** — 密钥管理加固:默认密钥显式警告(P0)+ 会话派生密钥(issueSessionKey + deriveSession,主密钥离开 bundle,服务端零密钥存储,按 kid 限流/观测/轮换)。
 - **v1.8.0** — 灌料按压形状检测（bh.ring_stuffing）：最后一个钉住洞（ring-stuffing-cdp，trusted 通道灌料）闭合；灌料节奏本身成为检测信号。
