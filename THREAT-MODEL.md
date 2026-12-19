@@ -1,6 +1,6 @@
 # XXF 威胁模型(Threat Model)
 
-> 定位:零依赖浏览器指纹 SDK,专抓隐形 AI Agent,服务端无状态验证。本文如实说明每层防什么、不防什么;所有「生效」结论均有红队场景实证(`npm run redteam:browsers`,14 场景 = 11 攻击(含 3 灌料/熵稀释场景:2 洞已于本 arc 闭合、1 洞钉住)+ 2 人类化对照(鼠标 + 触屏)+ 1 洪泛对照(FPR 哨兵),活体门禁)。
+> 定位:零依赖浏览器指纹 SDK,专抓隐形 AI Agent,服务端无状态验证。本文如实说明每层防什么、不防什么;所有「生效」结论均有红队场景实证(`npm run redteam:browsers`,14 场景 = 11 攻击(含 3 灌料/熵稀释场景:三洞全部闭合,v1.7.0 闭合 ring-stuffing-dom / entropy-dilution、v1.8.0 闭合 ring-stuffing-cdp)+ 2 人类化对照(鼠标 + 触屏)+ 1 洪泛对照(FPR 哨兵),活体门禁)。
 
 ## 1. 定位与前提
 
@@ -10,7 +10,7 @@
 ## 2. 对手分级
 
 ### T0 — 非篡改自动化(真实 SDK + 脚本输入)
-红队矩阵逐层覆盖(env `auto.*` / 行为 `bh.*` / 轨迹 `sl.*` + 服务端重导):Playwright 高层 API、stealth 补丁、raw CDP、computer-use、表单填充、滑块规避(鼠标 `sl.no_approach`;touch `sl.synthetic_trail`(几何层),客户端与服务端 slCodes 一致)、DOM 级合成瞬移点击(`bh.cursor_teleport`)、人类化对照。灌料类攻击(approach-ring 填充 / pointer-ring 熵稀释)由 `ring-stuffing-cdp`、`ring-stuffing-dom`、`entropy-dilution` 场景实测钉住——`ring-stuffing-dom` / `entropy-dilution` 已于本 arc 闭合,`ring-stuffing-cdp` 保持 PINNED HOLE(结局见 T2 矩阵与 §4)。`npm run redteam:browsers` 为活体门禁(14/14)。
+红队矩阵逐层覆盖(env `auto.*` / 行为 `bh.*` / 轨迹 `sl.*` + 服务端重导):Playwright 高层 API、stealth 补丁、raw CDP、computer-use、表单填充、滑块规避(鼠标 `sl.no_approach`;touch `sl.synthetic_trail`(几何层),客户端与服务端 slCodes 一致)、DOM 级合成瞬移点击(`bh.cursor_teleport`)、人类化对照。灌料类攻击(approach-ring 填充 / pointer-ring 熵稀释)由 `ring-stuffing-cdp`、`ring-stuffing-dom`、`entropy-dilution` 场景实测钉住——`ring-stuffing-dom` / `entropy-dilution` 已于本 arc 闭合,`ring-stuffing-cdp` 已于本 arc 以按压形状检测闭合——灌料类三场景全部闭合(结局见 T2 矩阵与 §4)。`npm run redteam:browsers` 为活体门禁(14/14)。
 
 ### T1 — stealth 补丁
 环境伪装(webdriver/plugins/UA/WebGL)→ `auto.proto_hook` 抓补丁自身原型钩子、`auto.headless_ua` 等;行为层独立于环境层成立(stealth 场景证明:环境洗白后 `bh.*` 仍命中)。
@@ -23,7 +23,7 @@
 | CAUGHT | `sl.distanceX`、`sl.completed`、`sl.humanScore`(大幅)、`sl.uniform_dt`(dtCv 门控)、`sl.no_approach`(环证据重导)、`sl.zero_movement`(mv 旗标)、跨 header(ts/scene/nonce/uid) |
 | BOUNDED | `sl.humanScore` 小幅(±28 带宽)、`sl.dtCv` 伪造 ≥0.08、`approachRing` 伪造 |
 | BOUNDED | `sl.isTouch` 伪报(true 使服务端 uniform-dt 复算跳过;但伪报 false 则照跑触发=CAUGHT,几何层恒不受影响——即 §4 touch 自适应残余) |
-| PINNED HOLE | `approachRing` 灌料(trusted CDP move 通道;喂入在节流与信任检查之前,tracker.ts:59)→ `sl.no_approach` 客户端声明与服务端重导同洗(净 −15,`ring-stuffing-cdp` 实证);信任门落地后按预测仍绿(trusted move 穿过 `ev.isTrusted` 门),唯一未修通道 |
+| 已修(本 arc) | trusted 通道灌料(ring-stuffing-cdp):按压形状检测 bh.ring_stuffing(15)——400ms 窗内 ≥3 项 + 无 ≥100ms settle + 项间距 dtCv < 0.35 三条件与,灌料节奏直通按下;洞轴归零(v1.6.0 洗掉的 no_approach −15 由灌料码 +15 对答)。豁免面:touch/pen、settle ≥100ms、节奏不规则(真人快点)、密度 <3 |
 | 已修(本 arc) | pointerEntropy 尾窗(ENTROPY_WINDOW=16)——一次性灌料被截尾,扫尾复燃 bh.low_pointer_entropy;仪器修订:尾段换 computer-use 式扫尾(旧机械拖动尾双 bin 熵 ≈1.0 不携带该码),−15 归因口径修正:v1.6.0 的 −15 为相对 computer-use 基线归因(v1.6.0 尾段自身不携带熵码) |
 | 已修(本 arc) | 同灌料走非 trusted DOM 合成 PointerEvent(`ring-stuffing-dom`):approachRing/lastRaw 喂入加 ev.isTrusted 门(tracker.ts:59)——合成灌料不再入环,sl.no_approach 复燃(传感器按预测翻红),DOM 通道 no_approach 轴洗不动;证据交换如实记账:行为级 bh.zero_movement(30,可伪造——攻击者自填 movementX/Y)在该纯 DOM 通道确定性消失(trusted-only lastRaw → rawPointerMoves=0),换得不可洗的 sl.no_approach(15)+ sl.zero_movement(20)+ 不可伪造的 bh.untrusted_events(35),该通道检测 85→70 仍 BOT_OR_AI(v1.6.0 洞账:洞轴净 −15、全加权账净 +70——就此闭合) |
 | ACCEPTED | `bh.bh` 行为摘要、`ua.am` 环境掩码、`ua.st` 采集器状态(纯环境事实,token 预算内不可验证) |
@@ -46,7 +46,8 @@
 ## 4. 残余与路线
 
 - BOUNDED 残余:伪造 dtCv ≥ 0.08 / 伪造过谓词环(需主动合成自洽数据,成本高于翻转布尔)。
-- 灌料修复落地(v1.7.0 收口):两候选修复均已实现——approachRing / lastRaw 喂入加 `ev.isTrusted` 门(tracker.ts:59;tracker 自身 `isRecentTouch` / `lastTouchTs` 信任门同款先例)+ pointerEntropy 尾窗截尾(`ENTROPY_WINDOW=16`);`ring-stuffing-dom` / `entropy-dilution` 两洞按预测复燃传感器并翻红闭合(结局见 T2 矩阵:dom 通道证据交换 85→70 如实记账,entropy −15 归因修正为相对 computer-use 基线)。同轮仪器重剖面一次(家规先例:`v1.4.0` touch-drag-slider dtFn):computer-use 拖段 dt 16→60ms,使尾窗熵由 5 发/2 失的边际 flake 变为确定性命中,并确定性连带命中 `sl.uniform_dt` + `sl.synthetic_trail`(未钉 extras,分数饱和 100)。`ring-stuffing-cdp`(trusted 通道)仍不在两修复覆盖内:trusted move 可穿过 isTrusted 门、该画像亦无熵码可复燃,需独立检测方向(如灌料速率/速度分析)方能翻红——该方向挂起。
+- 灌料修复落地(v1.7.0 收口):两候选修复均已实现——approachRing / lastRaw 喂入加 `ev.isTrusted` 门(tracker.ts:59;tracker 自身 `isRecentTouch` / `lastTouchTs` 信任门同款先例)+ pointerEntropy 尾窗截尾(`ENTROPY_WINDOW=16`);`ring-stuffing-dom` / `entropy-dilution` 两洞按预测复燃传感器并翻红闭合(结局见 T2 矩阵:dom 通道证据交换 85→70 如实记账,entropy −15 归因修正为相对 computer-use 基线)。同轮仪器重剖面一次(家规先例:`v1.4.0` touch-drag-slider dtFn):computer-use 拖段 dt 16→60ms,使尾窗熵由 5 发/2 失的边际 flake 变为确定性命中,并确定性连带命中 `sl.uniform_dt` + `sl.synthetic_trail`(未钉 extras,分数饱和 100)。`ring-stuffing-cdp`(trusted 通道)仍不在两修复覆盖内:trusted move 可穿过 isTrusted 门、该画像亦无熵码可复燃——该方向已于本 arc 落地为按压形状检测 bh.ring_stuffing,场景翻红闭合,灌料类 PINNED HOLE 清零(两处 bh.ring_stuffing extras——computer-use 确定性、raw-playwright 时序竞态——保持未钉,门禁不受影响)。
+- 按压形状检测(bh.ring_stuffing)边界/豁免面:touch/pen、settle ≥100ms、节奏不规则(真人快点)、密度 <3(400ms 窗内不足 3 项)均豁免;FP 面:真鼠标高频移动由浏览器 coalesced 事件吸收,不构成灌料节奏,检测按按压形状判定、不涉速率。
 - touch 自适应合成残余:平滑曲率 y + 抖动 x + 均匀 dt 的 touch 机器人可逃脱 dt 系(已 mouse-only)与几何系检测——ACCEPTED-bounded,与 mouse 上伪造 dtCv ≥ 0.08 同级(需主动合成自洽数据)。
 - ACCEPTED 残余:`bh.bh` 盲信任(原始事件流超 token 预算;客户端 tracker + 服务端 slider 重导分层覆盖主要画像)。
 - 挂起路线:会话派生密钥(`sessionKey = HMAC(serverSecret, appKey ‖ 时间窗 ‖ nc)`,bundle 不含主密钥;收益在运营面——轮换/限流/观测——检测面提升有限,发 key 端点天然公开)。
