@@ -22,6 +22,7 @@
 |---|---|
 | CAUGHT | `sl.distanceX`、`sl.completed`、`sl.humanScore`(大幅)、`sl.uniform_dt`(dtCv 门控)、`sl.no_approach`(环证据重导)、`sl.zero_movement`(mv 旗标)、跨 header(ts/scene/nonce/uid) |
 | BOUNDED | `sl.humanScore` 小幅(±28 带宽)、`sl.dtCv` 伪造 ≥0.08、`approachRing` 伪造 |
+| BOUNDED | `sl.isTouch` 伪报(true 使服务端 uniform-dt 复算跳过;但伪报 false 则照跑触发=CAUGHT,几何层恒不受影响——即 §4 touch 自适应残余) |
 | ACCEPTED | `bh.bh` 行为摘要、`ua.am` 环境掩码、`ua.st` 采集器状态(纯环境事实,token 预算内不可验证) |
 
 ### T3 — 密钥提取者
@@ -31,7 +32,7 @@
 
 | 信号 | mouse | touch/pen | 原因与实证 |
 |---|---|---|---|
-| `sl.*` 轨迹运动学(uniform-dt / synthetic trail / robotic-linear / instant-teleport) | ✅ | ✅ 同样生效 | 纯轨迹计算。`touch-drag-slider` 场景实证(v1.5.0 重锁):`sl.synthetic_trail` 客户端与服务端一致,服务端复算 anomalies `[synthetic-y-noise]`;`sl.uniform_dt` 已 mouse-only(见下行) |
+| `sl.*` 轨迹运动学(synthetic trail / robotic-linear / instant-teleport) | ✅ | ✅ 同样生效 | 纯轨迹计算。`touch-drag-slider` 场景实证(v1.5.0 重锁):`sl.synthetic_trail` 客户端与服务端一致,服务端复算 anomalies `[synthetic-y-noise]`;`sl.uniform_dt` 已 mouse-only(见下行) |
 | `sl.uniform_dt`(dt 均匀性) | ✅ mouse-only 信号 | ❌ v1.5.0 起门控 | 原理:mouse dt 手驱动(不规则)vs 脚本均匀 dt 可区分;touch dt 由合成器节拍驱动(~16.7ms 近均匀),真人与机器人在 dt 维度不可区分——真机形态 trail 实测触发(FP 修复)。touch 逃逸由几何层判决(synthetic trail / robotic-linear / instant-teleport) |
 | `bh.cursor_teleport` / 零位移系(依赖 movementX) | ✅ | ❌ `!isTouchLike` 守卫跳过 | touch 无 movementX。非 trusted 合成指针(pointerType=mouse)瞬移(≤30ms 内 >320px)仍计入——`synthetic-tap` 场景实证 |
 | `approachedBeforeDrag` | 环证据重导(`tracker.hasRecentApproach`) | claim=true(UX 语义) | 触屏无悬停相位:手指落屏即按下,按下前环为空;证据化会 FP 全部移动端真人 |
