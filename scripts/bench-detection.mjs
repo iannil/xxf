@@ -56,6 +56,29 @@ function humanSlider() {
   return analyzeSliderTrajectory(pts, 220, 8, { approachedBeforeDrag: true });
 }
 
+function humanTouchSlider() {
+  // Real-device touch form: compositor-cadence dt (16.7ms, integer-rounded — dtCv ≈0.03),
+  // eased X, single-hump bezier Y, NO movement flags (touch has none). Post-v1.5.0 this must
+  // score clean: uniform-dt is mouse-only; the geometry here is human-form.
+  const pts = [{ x: 10, y: 40, t: 1000 }];
+  for (let i = 1; i <= 28; i++) {
+    const p = i / 28;
+    const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    pts.push({ x: 10 + eased * 210, y: 40 + Math.sin(p * Math.PI) * 3.5, t: 1000 + Math.round(i * 16.7) });
+  }
+  pts.push({ x: 220, y: 41, t: 1470 });
+  return analyzeSliderTrajectory(pts, 210, 8, { approachedBeforeDrag: true, isTouch: true });
+}
+
+function touchBotSlider() {
+  // TPR symmetry: compositor-cadence dt + robotic geometry (linear X, alternating ±2px Y).
+  // uniform-dt no longer applies on touch — this must still be caught by synthetic-y-noise.
+  const pts = [{ x: 0, y: 40, t: 1000 }];
+  for (let i = 1; i <= 20; i++) pts.push({ x: i * 10, y: 40 + (i % 2 === 0 ? 2 : -2), t: 1000 + Math.round(i * 16.7) });
+  pts.push({ x: 200, y: 40, t: 1335 });
+  return analyzeSliderTrajectory(pts, 200, 8, { approachedBeforeDrag: true, isTouch: true });
+}
+
 // Helper to run real DOM event-stream replays through the production SDK tracker
 async function replayDomBehavior(runEvents) {
   const dom = new JSDOM('<!doctype html><html><body><button id="b1">Pay</button></body></html>', { url: 'https://shop.test/' });
@@ -218,6 +241,23 @@ const benignProfiles = [
         ? { label: 'HUMAN', botScore: 0, codes: [] }
         : { label: 'SUSPICIOUS', botScore: 50, codes: ['xcol.uid_drifted'] };
     }
+  },
+  {
+    name: 'Human 11: Mobile Touch Compositor-Cadence Slider',
+    // touch-FPR round: appended at the array END per the brief ("数组末尾"); the brief's
+    // literal name 'Human 5' collided with the existing Human 5 above (the brief's
+    // "(Human 4 之后)" parenthetical predates the v1.2 file, which already has Human 5-10),
+    // so the entry is renumbered — all profile values are verbatim.
+    run: async () => evaluateRisk({
+      collectors: {
+        automation: cleanAuto(),
+        navigator: ok('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36', platform: 'Linux armv8l', uaPlatform: 'Android', uaMobile: true, maxTouchPoints: 5 }),
+        screen: ok('screen', { width: 412, height: 915, availWidth: 412, availHeight: 915, pointerCoarse: true, hoverCapable: false }),
+        webgl: ok('webgl', { unmaskedRenderer: 'Adreno (TM) 740', isSoftwareRenderer: false, noisePoisoned: false })
+      },
+      behavior: baseBehavior({ pointerMoves: 0, rawPointerMoves: 0, pointerEntropy: 0, avgClickHoldMs: 0, hoverDwellSamples: 0, avgHoverDwellMs: 0 }),
+      slider: humanTouchSlider()
+    })
   }
 ];
 
@@ -278,6 +318,18 @@ const adversarialProfiles = [
       for (let i = 1; i <= 20; i++) pts.push({ x: 10 + i * 11, y: 40 + (i % 2 === 0 ? 2 : -2), t: 1000 + i * 25 + (i % 3) });
       return evaluateRisk({ collectors: { automation: cleanAuto() }, behavior: baseBehavior(), slider: analyzeSliderTrajectory(pts, 220) });
     }
+  },
+  {
+    name: 'Touch Bot: Compositor-Cadence Linear Drag (post-v1.5.0: geometry must catch)',
+    // expectMin SUSPICIOUS mirrors Attack 6's grading: synthetic_trail (30) alone clears
+    // suspiciousThreshold 25 but not botThreshold 50 on a clean env — BOT_OR_AI there
+    // required the uniform_dt co-fire, which is mouse-only post-v1.5.0.
+    expectMin: 'SUSPICIOUS',
+    run: async () => evaluateRisk({
+      collectors: { automation: cleanAuto() },
+      behavior: baseBehavior({ pointerMoves: 0, rawPointerMoves: 0, pointerEntropy: 0 }),
+      slider: touchBotSlider()
+    })
   },
   {
     name: 'Attack 7: Evasion Slider Bot B (Curved Ease + Uniform dt + Zero MoveXY + No Approach)',

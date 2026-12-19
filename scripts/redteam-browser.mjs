@@ -632,7 +632,7 @@ SCENARIOS.push(
     spec: {
       expectedVerdict: { atLeast: 'SUSPICIOUS' },
       // calibrated 2026-12-19 (touch audit): uniform-200ms dispatch pins dtCv ≈0.03-0.04 << 0.08 (16ms straddled the threshold via CDP RTT noise — report §10); client==server codes both runs
-      requiredCodes: ['sl.uniform_dt', 'sl.synthetic_trail'],
+      requiredCodes: ['sl.synthetic_trail'], // calibrated 2026-12-19 (touch-FPR round): both runs sl.synthetic_trail only — sl.uniform_dt gone (mouse-only post-v1.5.0); server ok via synthetic-y-noise
       softCodes: [],
       serverRequired: true
     },
@@ -761,6 +761,61 @@ SCENARIOS.push({
     softCodes: []
   },
   run: runHumanizedBezier
+});
+
+async function runHumanizedTouch({ browser, url }) {
+  // FPR sentinel for the touch side (touch-FPR spec §4.1). Verdict math mirrors humanized-bezier
+  // (calibrated 2026-12-19, touch-FPR round): the STEALTH_INIT context does NOT ceiling at
+  // SUSPICIOUS — post-v1.2 the stealth patch's own prototype hooks fire auto.proto_hook (35),
+  // so env codes alone (auto.headless_ua 40 + auto.proto_hook 35 = 75) force BOT_OR_AI before
+  // behavior is weighed (the brief's SUSPICIOUS-ceiling note predates the v1.2 hardening; same
+  // recalibration documented on humanized-bezier's spec). The label therefore cannot measure the
+  // behavior layer, and the control's sensitive assertion is forbiddenCodePrefixes bh.*/sl.*:
+  // zero behavioral codes proves humanlike input keeps the BEHAVIOR layer silent. Human-form
+  // touch drag: single-hump bezier Y (no alternating white noise), ease-in-out X, uniform 200ms
+  // dispatch — deterministic dtCv ≈0.03 << 0.08 so the compositor-cadence FP condition is
+  // actually exercised (harness cannot reproduce true 16.7ms cadence through CDP RTT jitter —
+  // spec §2.2). Post-v1.5.0 zero bh.*/sl.* is the expectation — observed in both calibrate runs.
+  const context = await browser.newContext();
+  await context.addInitScript(STEALTH_INIT);
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => { window.__RT_SETTLE_TIMEOUT__ = false; });
+  await page.evaluate(() => window.__RT_API__.waitSettled());
+  await page.evaluate(() => {
+    for (const id of ['rt-slider-thumb', 'rt-slider-track']) {
+      const el = document.getElementById(id);
+      if (el) el.style.touchAction = 'none';
+    }
+  });
+  const cdp = await context.newCDPSession(page);
+  const rng = mulberry32(fnv1a('humanized-touch'));
+  const pick = (a, b) => a + rng() * (b - a);
+  const t = centers().thumb;
+  const usable = RT_GEOMETRY.track.w - RT_GEOMETRY.thumb.w;
+  const hump = pick(3, 5);
+  const pts = Array.from({ length: 31 }, (_, i) => {
+    const p = i / 30;
+    const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    return { x: t.x + usable * eased, y: t.y + Math.sin(p * Math.PI) * hump + (rng() - 0.5) * 0.8 };
+  });
+  await cdpTouchDrag(cdp, pts, () => 200);
+  await waitBehaviorStable(page);
+  const snap = await page.evaluate(() => window.__RT_API__.getSnapshot());
+  const settleTimeout = await page.evaluate(() => window.__RT_SETTLE_TIMEOUT__ === true);
+  await context.close();
+  return { label: snap.verdict.label, botScore: snap.verdict.botScore, codes: snap.verdict.codes, settleTimeout };
+}
+
+SCENARIOS.push({
+  id: 'humanized-touch',
+  spec: {
+    // calibrated 2026-12-19 (touch-FPR round): both runs zero bh.*/sl.* (observed codes
+    // ["auto.headless_ua","auto.proto_hook"] — env-only, identical to humanized-bezier)
+    forbiddenCodePrefixes: ['bh.', 'sl.'],
+    softCodes: []
+  },
+  run: runHumanizedTouch
 });
 
 // ---------- 5. entrypoint ----------
