@@ -44,7 +44,7 @@
 ## 4. 残余与路线
 
 - BOUNDED 残余:伪造 dtCv ≥ 0.08 / 伪造过谓词环(需主动合成自洽数据,成本高于翻转布尔)。
-- 灌料 PINNED HOLE(场景钉住,`ring-stuffing-cdp` / `entropy-dilution`):approachRing / pointerRing 喂入无 `ev.isTrusted` 门且先于限流(tracker.ts:52)——灌料可把 `sl.no_approach` / `bh.low_pointer_entropy` 净洗 −15;DOM 通道(`ring-stuffing-dom`)同洗 `no_approach` 但零移动残余码补位(洞轴 −15,全加权账 +70)。候选修复方向(**挂起用户决策,未实现**):证据环 / lastRaw 喂入加 `ev.isTrusted` 门(tracker 自身 `isRecentTouch` / `lastTouchTs` 信任门同款先例)+ 熵计算尾窗截尾;任一修复落地即触发对应场景 forbidden 传感器变红 → 强制翻本表。
+- 灌料 PINNED HOLE(场景钉住,`ring-stuffing-cdp` / `entropy-dilution`):approachRing / pointerRing 喂入无 `ev.isTrusted` 门且先于限流(tracker.ts:52)——灌料可把 `sl.no_approach` / `bh.low_pointer_entropy` 净洗 −15;DOM 通道(`ring-stuffing-dom`)同洗 `no_approach` 但零移动残余码补位(洞轴 −15,全加权账 +70)。候选修复方向(**挂起用户决策,未实现**):证据环 / lastRaw 喂入加 `ev.isTrusted` 门(tracker 自身 `isRecentTouch` / `lastTouchTs` 信任门同款先例)+ 熵计算尾窗截尾;两修复各触发对应场景 forbidden 传感器变红 → 强制翻本表——但 `ring-stuffing-cdp`(trusted 通道)不在其覆盖内:trusted move 可穿过 isTrusted 门、该画像亦无熵码可复燃,需独立检测方向(如灌料速率/速度分析)方能翻红。
 - touch 自适应合成残余:平滑曲率 y + 抖动 x + 均匀 dt 的 touch 机器人可逃脱 dt 系(已 mouse-only)与几何系检测——ACCEPTED-bounded,与 mouse 上伪造 dtCv ≥ 0.08 同级(需主动合成自洽数据)。
 - ACCEPTED 残余:`bh.bh` 盲信任(原始事件流超 token 预算;客户端 tracker + 服务端 slider 重导分层覆盖主要画像)。
 - 挂起路线:会话派生密钥(`sessionKey = HMAC(serverSecret, appKey ‖ 时间窗 ‖ nc)`,bundle 不含主密钥;收益在运营面——轮换/限流/观测——检测面提升有限,发 key 端点天然公开)。

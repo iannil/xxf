@@ -940,8 +940,10 @@ SCENARIOS.push(
       // Net −15 (trusted channel: baseline slider-evasion sl.no_approach 15 → stuffed 0): three
       // trusted moves near the thumb inside 600ms satisfy hasRecentApproach for the client
       // declaration AND the server re-import (approachRing fed pre-throttle/pre-trust,
-      // tracker.ts:52). forbiddenCodePrefixes is the sensor: an isTrusted-gate/trailing-window
-      // fix re-fires codes → row red → spec flip.
+      // tracker.ts:52). Sensor caveat: BOTH candidate fixes (isTrusted gate, trailing-window
+      // entropy) leave this trusted-channel row green — trusted CDP moves pass an isTrusted
+      // gate unchanged, and this profile has no entropy code to re-fire. Sensing it needs a
+      // stuffing-rate/velocity direction in the pending fix decision (spec flip manual).
       requiredCodes: [],
       softCodes: [],
       forbiddenCodePrefixes: ['bh.', 'sl.']
