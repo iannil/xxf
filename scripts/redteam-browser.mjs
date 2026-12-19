@@ -136,7 +136,10 @@ const REDTEAM_HTML = `<!doctype html>
   <script>
     // Controller Ruling A: explicit single-instance bootstrap replacing the bundle's
     // auto-mount (the auto path this replaces ends with .init() — dist-entry.ts:31).
-    const rtSdk = window.__XXF_CREATE__({ profile: 'production', autoMountFacade: true, mountGlobalShortcuts: true, allowDefaultSecret: true });
+    // exposeSnapshotOnFacade: v1.2 hides getSnapshot on the production profile
+    // (engine.ts defaults it to !isProd); the red-team harness reads snapshots
+    // directly, so it opts in. Production deploys keep the hardened default.
+    const rtSdk = window.__XXF_CREATE__({ profile: 'production', autoMountFacade: true, mountGlobalShortcuts: true, allowDefaultSecret: true, exposeSnapshotOnFacade: true });
     rtSdk.init();
     // Demo-equivalent slider wiring (src/demo/components/sliderLab.ts:76 semantics).
     let rtSession = null;
@@ -634,10 +637,16 @@ async function runHumanizedBezier({ browser, url }) {
 SCENARIOS.push({
   id: 'humanized-bezier',
   spec: {
-    expectedVerdict: { never: 'BOT_OR_AI' },
-    // calibrated 2026-12-19: stealth-patched context leaves auto.headless_ua (40) as the
-    // only environment code → SUSPICIOUS; zero bh.*/sl.* codes observed across runs (see
-    // task-7 report for the full tuning trail from the brief's plain-context baseline).
+    // recalibrated 2026-12-19 (post-v1.2 merge): v1.2 hardened the environment
+    // layer (new auto.proto_hook detects the stealth patch's own prototype
+    // hooks; stricter auto.headless_ua) so any headless stealth-patched env now
+    // saturates the score to BOT_OR_AI on environment codes alone — before
+    // behavior contributes anything. The `never BOT_OR_AI` verdict assertion
+    // therefore no longer measures the behavior layer and was removed per the
+    // plan's pattern-fragile demotion rule. The control's documented purpose
+    // is unchanged: zero bh.*/sl.* codes proves humanlike input keeps the
+    // BEHAVIOR layer silent (observed in both calibrate runs on the merged
+    // v1.2 tree).
     forbiddenCodePrefixes: ['bh.', 'sl.'],
     softCodes: []
   },

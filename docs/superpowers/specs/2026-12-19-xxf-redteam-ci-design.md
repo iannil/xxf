@@ -77,7 +77,9 @@ Verdict severity ladder for assertions: `HUMAN < SUSPICIOUS < BOT_OR_AI`.
 | 4 | `computer-use` | CDP interpolated linear moves *with approach* + ≤5 ms press/release holds + exact-center clicks + uniform-dt slider drag | at least `SUSPICIOUS` | `bh.short_click_hold`, `bh.center_clicks` | `sl.uniform_dt`, `sl.no_approach`, `bh.low_pointer_entropy` |
 | 5 | `form-filler` | `fill()` (CDP insertText path) + raw `Input.insertText` + zero-hold uniform-cadence `Input.dispatchKeyEvent` runs | at least `SUSPICIOUS` | `bh.synthetic_input` | `bh.zero_key_hold`, `bh.uniform_key_cadence` |
 | 6 | `slider-evasion` | CDP slider drag: linear X + alternating white-noise Y, uniform dt schedule (bench Attack 6 live) | client at least `SUSPICIOUS` **and** server assert | `sl.uniform_dt` | `sl.synthetic_trail`, `sl.zero_movement` |
-| C | `humanized-bezier` | seeded humanizer (§5.1) | **never** `BOT_OR_AI` (SUSPICIOUS allowed from headless environment codes) | — `forbiddenCodePrefixes: ['bh.', 'sl.']` | — |
+| C | `humanized-bezier` | seeded humanizer (§5.1) | ~~never `BOT_OR_AI`~~ — see recalibration note below | — `forbiddenCodePrefixes: ['bh.', 'sl.']` | — |
+
+> **Recalibrated 2026-12-19 (post-v1.2 merge):** v1.2 hardened the environment layer — new `auto.proto_hook` detects the stealth recipe's own prototype hooks and `auto.headless_ua` got stricter — so a stealth-patched headless env now saturates the score to `BOT_OR_AI` on environment codes alone, before any behavior is observed. Control C's `never BOT_OR_AI` verdict assertion became environment-driven (unreachable for any headless automation) and was removed per the plan's pattern-fragile demotion rule. The control's actual claim is unchanged and still enforced: **zero `bh.*`/`sl.*` codes** — humanlike input keeps the *behavior* layer silent. Verified on the merged v1.2 tree (both calibrate runs observed exactly `auto.headless_ua` + `auto.proto_hook`, no behavioral codes).
 
 Scenario-specific notes:
 
