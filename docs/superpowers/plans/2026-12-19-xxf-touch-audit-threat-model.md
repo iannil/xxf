@@ -317,6 +317,8 @@ git commit -m "docs(security): THREAT-MODEL.md — adversary tiers, evidence mat
 
 修正后双轮重校准,仍按预注册规则锁定;push 等用户确认。
 
+**修正二(诊断 round 3 后)**:16ms dtFn 在 touch 上存在派发时序双峰性——dt = sleep + CDP 往返(~17ms 绝对抖动,偶发 ≈0),dtCv ≈ 抖动/均值,字节级相同代码实测 0.019(两码齐发,38 分)与 0.094(零码,100 分)两种结果(bisect 四臂,report §10)。SDK 行为本身确定。修正:`cdpTouchDrag(cdp, pts, () => 16)` → `() => 200`,dtCv ≈ 0.03-0.04 确定性低于阈值(绝对抖动不变,均值主导)。锁码结果:`touch-drag-slider` = `sl.uniform_dt` + `sl.synthetic_trail`(client==server,serverRequired true);`synthetic-tap` = `bh.cursor_teleport`;严格门 9/9。
+
 ---
 
 ## Self-Review 记录
