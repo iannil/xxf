@@ -144,7 +144,7 @@ Self-reported measurements on **2026-12-19** (Node 24 / Apple Silicon & GitHub A
 | Metric | Result | Reproducible Command |
 |---|---|---|
 | **Clean full build** (`sdk` + `client/server` + `demo` + `obfuscated`) | `~38 ms` | `npm run build:all -- --clean` |
-| **Bundle size (gzip)** | `./client` `21.7 KiB` · `./server` `13.2 KiB` · IIFE `25.6 kB` · obfuscated `~26.9 KiB` | `npm run build:all` |
+| **Bundle size (gzip)** | `./client` `21.7 KiB` · `./server` `13.2 KiB` · IIFE `~26.7 KiB` · obfuscated `~26.9 KiB` | `npm run build:all` |
 | **Unit, PBT, 500-drag fuzz & invariants** | `17` files / `178` passing (Node 20, 22, 24) | `npm test` |
 | **Adversarial TPR / FPR matrix (incl. real DOM event replays)** | `0.0% FPR` (`0/11` benign) · `100.0% TPR` (`15/15` attacks) | `npm run bench:detection` |
 | **Real red-team matrix (live Playwright/CDP)** | `14/14` gate — 11 attack scenarios all closed live · v1.7.0 closed ring-stuffing-dom / entropy-dilution, v1.8.0 closed ring-stuffing-cdp (press-shape detection), see [THREAT-MODEL.md](THREAT-MODEL.md) · 2 humanized controls (mouse + touch): `0` behavioral codes · 1 flood control (FPR sentinel): `0` behavioral codes | `npm run redteam:browsers` |

@@ -144,7 +144,7 @@ flowchart LR
 | 指标 | 实测结果 | 复现命令 |
 |---|---|---|
 | **全量冷构建耗时**（`sdk` + `client/server` + `demo` + `obfuscated`） | `~38 ms` | `npm run build:all -- --clean` |
-| **产物体积（gzip）** | `./client` `21.7 KiB` · `./server` `13.2 KiB` · 全量 IIFE `25.6 kB` · 混淆包 `~26.9 KiB` | `npm run build:all` |
+| **产物体积（gzip）** | `./client` `21.7 KiB` · `./server` `13.2 KiB` · 全量 IIFE `~26.7 KiB` · 混淆包 `~26.9 KiB` | `npm run build:all` |
 | **单测 / PBT / 500 组滑块 Fuzz / 不变量** | `17` 文件 / `178` 用例全通过（Node 20 / 22 / 24） | `npm test` |
 | **红蓝对抗 TPR / FPR 矩阵（含真实 DOM 事件流回放）** | `0.0% FPR`（`0/11` 真人）· `100.0% TPR`（`15/15` 攻击） | `npm run bench:detection` |
 | **真实红队矩阵（实时 Playwright/CDP）** | `14/14` 门禁 — 11 个攻击场景全部实时闭合 · v1.7.0 闭合 ring-stuffing-dom / entropy-dilution，v1.8.0 以按压形状检测闭合 ring-stuffing-cdp，见 [THREAT-MODEL.md](THREAT-MODEL.md) · 2 个人类化对照组（鼠标 + 触屏）`0` 行为码 · 1 个洪泛对照（FPR 哨兵）`0` 行为码 | `npm run redteam:browsers` |
