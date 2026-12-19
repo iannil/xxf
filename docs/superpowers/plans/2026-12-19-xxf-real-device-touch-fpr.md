@@ -222,6 +222,7 @@ PAGE_JS,
 '</body>',
 '</html>'
   ].join('\n');
+  return html;
 }
 
 function renderDone() {
