@@ -631,8 +631,8 @@ SCENARIOS.push(
     id: 'touch-drag-slider',
     spec: {
       expectedVerdict: { atLeast: 'SUSPICIOUS' },
-      // provisional — locked after two calibrate runs per the pre-registered rules (spec §2.1)
-      requiredCodes: [],
+      // calibrated 2026-12-19 (touch audit): uniform-200ms dispatch pins dtCv ≈0.03-0.04 << 0.08 (16ms straddled the threshold via CDP RTT noise — report §10); client==server codes both runs
+      requiredCodes: ['sl.uniform_dt', 'sl.synthetic_trail'],
       softCodes: [],
       serverRequired: true
     },
@@ -642,8 +642,8 @@ SCENARIOS.push(
     id: 'synthetic-tap',
     spec: {
       expectedVerdict: { atLeast: 'SUSPICIOUS' },
-      // provisional — locked after two calibrate runs per the pre-registered rules (spec §2.2)
-      requiredCodes: [],
+      // calibrated 2026-12-19 (touch audit): teleport-shaped untrusted tap fires bh.cursor_teleport both runs
+      requiredCodes: ['bh.cursor_teleport'],
       softCodes: []
     },
     run: runSyntheticTap
