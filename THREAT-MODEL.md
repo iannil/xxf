@@ -23,7 +23,7 @@
 | CAUGHT | `sl.distanceX`、`sl.completed`、`sl.humanScore`(大幅)、`sl.uniform_dt`(dtCv 门控)、`sl.no_approach`(环证据重导)、`sl.zero_movement`(mv 旗标)、跨 header(ts/scene/nonce/uid) |
 | BOUNDED | `sl.humanScore` 小幅(±28 带宽)、`sl.dtCv` 伪造 ≥0.08、`approachRing` 伪造 |
 | BOUNDED | `sl.isTouch` 伪报(true 使服务端 uniform-dt 复算跳过;但伪报 false 则照跑触发=CAUGHT,几何层恒不受影响——即 §4 touch 自适应残余) |
-| 已修(本 arc) | trusted 通道灌料(ring-stuffing-cdp):按压形状检测 bh.ring_stuffing(15)——400ms 窗内 ≥3 项 + 无 ≥100ms settle + 项间距 dtCv < 0.35 三条件与,灌料节奏直通按下;洞轴归零(v1.6.0 洗掉的 no_approach −15 由灌料码 +15 对答)。豁免面:touch/pen、settle ≥100ms、节奏不规则(真人快点)、密度 <3 |
+| 已修(本 arc) | trusted 通道灌料(ring-stuffing-cdp):按压形状检测 bh.ring_stuffing(15)——400ms 窗内 ≥3 项 + 无 ≥100ms settle + 项间距 dtCv < 0.35 三条件与,灌料节奏直通按下;洞轴归零(v1.6.0 洗掉的 no_approach −15 由灌料码 +15 对答)。豁免面:touch/pen、settle ≥100ms、密度 <3、非 trusted 按下 |
 | 已修(本 arc) | pointerEntropy 尾窗(ENTROPY_WINDOW=16)——一次性灌料被截尾,扫尾复燃 bh.low_pointer_entropy;仪器修订:尾段换 computer-use 式扫尾(旧机械拖动尾双 bin 熵 ≈1.0 不携带该码),−15 归因口径修正:v1.6.0 的 −15 为相对 computer-use 基线归因(v1.6.0 尾段自身不携带熵码) |
 | 已修(本 arc) | 同灌料走非 trusted DOM 合成 PointerEvent(`ring-stuffing-dom`):approachRing/lastRaw 喂入加 ev.isTrusted 门(tracker.ts:59)——合成灌料不再入环,sl.no_approach 复燃(传感器按预测翻红),DOM 通道 no_approach 轴洗不动;证据交换如实记账:行为级 bh.zero_movement(30,可伪造——攻击者自填 movementX/Y)在该纯 DOM 通道确定性消失(trusted-only lastRaw → rawPointerMoves=0),换得不可洗的 sl.no_approach(15)+ sl.zero_movement(20)+ 不可伪造的 bh.untrusted_events(35),该通道检测 85→70 仍 BOT_OR_AI(v1.6.0 洞账:洞轴净 −15、全加权账净 +70——就此闭合) |
 | ACCEPTED | `bh.bh` 行为摘要、`ua.am` 环境掩码、`ua.st` 采集器状态(纯环境事实,token 预算内不可验证) |
