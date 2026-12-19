@@ -3,14 +3,15 @@ import { automationMaskToCodes, evaluateRisk, evaluateRiskFromCodes, isRiskReaso
 import { bytesToHex, errMsg, readU32BE, timingSafeEqual, toHex8 } from '../core/utils';
 import type {
   BhTokenPayload, ClientEnvClaim, DecodeTokenAsyncOptions, DecodeTokenOptions, DecodedToken,
-  HttpConsistencyReport, RiskHeaderInput, RiskReasonCode, SecretKeyInput, SliderReport, TokenKind, UidTokenPayload,
+  HttpConsistencyReport, IssuedSessionKey, RiskHeaderInput, RiskReasonCode, SecretKeyInput, SessionKeyParts,
+  SliderReport, TokenKind, UidTokenPayload,
   VerifiedRiskHeaders, VerifyRiskHeadersOptions, XxfTokenPayload
 } from '../types';
 import {
   DEFAULT_SECRET_KEY, KIND_TO_BYTE, KIND_TO_PREFIX, MAC_BYTES, TOKEN_VERSION,
-  base64UrlDecode, computeTokenMac, streamCipher, utf8Decode
+  base64UrlDecode, base64UrlEncode, computeTokenMac, streamCipher, utf8Decode, utf8Encode
 } from './codec';
-import { crc32 } from './hash';
+import { crc32, hmacSha256 } from './hash';
 
 export const DEFAULT_MAX_TOKEN_BYTES = 16_384;
 let defaultKeyWarned = false;
@@ -38,6 +39,39 @@ function resolveKeyCandidates(input: SecretKeyInput): KeyCandidate[] {
       .map(([keyId, key]) => ({ keyId, key }));
   }
   return [];
+}
+
+const SESSION_KEY_DOMAIN = 'xxf-session-v1';
+export const DEFAULT_SESSION_WINDOW_MS = 1_800_000;
+export const DEFAULT_SESSION_SKEW_MS = 300_000;
+
+const b64urlUtf8 = (text: string): string => base64UrlEncode(utf8Encode(text));
+
+export function parseSessionKid(kid: string): SessionKeyParts | null {
+  if (typeof kid !== 'string') return null;
+  const parts = kid.split('.');
+  if (parts.length !== 3) return null;
+  const windowStart = Number(parts[1]);
+  if (!Number.isSafeInteger(windowStart) || windowStart < 0) return null;
+  try {
+    return { appKey: utf8Decode(base64UrlDecode(parts[0])), windowStart, nc: utf8Decode(base64UrlDecode(parts[2])) };
+  } catch {
+    return null;
+  }
+}
+
+export function deriveSessionKey(serverSecret: string, kid: string): string {
+  const parts = parseSessionKid(kid);
+  if (!parts) throw new Error('Malformed session kid');
+  return bytesToHex(hmacSha256(utf8Encode(serverSecret), utf8Encode(`${SESSION_KEY_DOMAIN}:${parts.appKey}:${parts.windowStart}:${parts.nc}`)));
+}
+
+export function issueSessionKey(options: { serverSecret: string; appKey: string; nc: string; windowMs?: number; now?: number }): IssuedSessionKey {
+  const windowMs = typeof options.windowMs === 'number' && options.windowMs > 0 ? options.windowMs : DEFAULT_SESSION_WINDOW_MS;
+  const now = typeof options.now === 'number' && options.now >= 0 ? options.now : Date.now();
+  const windowStart = Math.floor(now / windowMs) * windowMs;
+  const kid = `${b64urlUtf8(options.appKey)}.${windowStart}.${b64urlUtf8(options.nc)}`;
+  return { sessionKey: deriveSessionKey(options.serverSecret, kid), kid, windowStart, expiresAt: windowStart + windowMs };
 }
 
 function matchesExpected<V extends string>(actual: unknown, expected: V | readonly V[]): boolean {

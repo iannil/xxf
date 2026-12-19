@@ -2,7 +2,7 @@ export { createRiskSDK } from './core/engine';
 export { installGlobalFacade, uninstallGlobalFacade } from './core/facade';
 export { compareFingerprints, DEFAULT_FINGERPRINT_WEIGHTS } from './core/fingerprint';
 export { evaluateRisk, evaluateRiskFromCodes, automationMaskToCodes, DEFAULT_RISK_POLICY, DEFAULT_RISK_WEIGHTS, REASON_CODE_LABELS, formatRiskReason, isRiskReasonCode } from './core/risk';
-export { decodeToken, decodeTokenAsync, verifyRiskHeaders, DEFAULT_MAX_TOKEN_BYTES } from './crypto/decoder';
+export { decodeToken, decodeTokenAsync, verifyRiskHeaders, DEFAULT_MAX_TOKEN_BYTES, issueSessionKey, parseSessionKid, deriveSessionKey, DEFAULT_SESSION_WINDOW_MS, DEFAULT_SESSION_SKEW_MS } from './crypto/decoder';
 export { encodeToken, DEFAULT_SECRET_KEY } from './crypto/codec';
 export { hash64, hash128, crc32, fnv1a32, murmur3_32, sha256, hmacSha256 } from './crypto/hash';
 export { analyzeSliderTrajectory, reconstructSliderFromCompactTrail } from './behavior/slider';

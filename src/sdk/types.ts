@@ -185,6 +185,8 @@ export interface DecodedToken<T = Record<string, unknown>> {
   valid: boolean; kind?: TokenKind; version?: number; prefix?: string; keyId?: string;
   saltHex?: string; macHex?: string; crc32Hex?: string; payload?: T; error?: string;
 }
+export interface SessionKeyParts { appKey: string; windowStart: number; nc: string; }
+export interface IssuedSessionKey { sessionKey: string; kid: string; windowStart: number; expiresAt: number; }
 export interface XxfTokenPayload {
   v: number; app: string; sc: string; ts: number; nc: string; uid: string;
   au: string; am: number; bs: number; vl: RiskVerdictLabel;
