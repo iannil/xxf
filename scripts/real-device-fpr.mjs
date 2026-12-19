@@ -8,6 +8,9 @@
 //   npm run fpr:device -- --serial <adb-serial> --lan  # device session over Wi-Fi: binds 0.0.0.0, skips adb reverse (Mi Browser blocks loopback XHR POST)
 //   npm run fpr:device -- --smoke                      # no-device pipeline smoke (Playwright/Chromium)
 //   --append    append to an existing reps.jsonl instead of refusing
+// Transport: rep payloads go through a native HTML form POST + 303 redirect —
+// Mi Browser intercepts fetch/XHR POSTs; a navigation-level form submit is
+// the only reliable channel on that browser.
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -91,7 +94,7 @@ const PAGE_JS = [
   '    const statusEl = document.getElementById("status");',
   '    const finishBtn = document.getElementById("finish-rep");',
   '    let sending = false;',
-  '    finishBtn.addEventListener("click", async () => {',
+  '    finishBtn.addEventListener("click", () => {',
   '      if (sending) return;',
   '      sending = true;',
   '      finishBtn.disabled = true;',
@@ -123,18 +126,12 @@ const PAGE_JS = [
   '      };',
   '      let body = JSON.stringify(payload);',
   '      if (body.length > 900000) { payload.events = payload.events.slice(0, 2000); payload.truncated = true; body = JSON.stringify(payload); }',
-  '      let resp = null;',
-  '      for (let attempt = 0; attempt < 3; attempt++) {',
-  '        try {',
-  '          resp = await fetch("/api/rep", { method: "POST", headers: { "Content-Type": "application/json" }, body });',
-  '          if (resp.ok) break;',
-  '        } catch (err) { resp = null; }',
-  '        await new Promise((r) => setTimeout(r, 800));',
-  '      }',
-  '      if (!resp || !resp.ok) { statusEl.textContent = "POST 失败——请再点一次「完成本次」"; finishBtn.disabled = false; sending = false; return; }',
-  '      const data = await resp.json();',
-  '      if (data.conflict) { statusEl.textContent = "本次已记录过——点「继续」进入下一张卡"; finishBtn.textContent = "继续"; finishBtn.disabled = false; sending = false; finishBtn.onclick = () => location.assign(data.nextUrl || "/done"); return; }',
-  '      location.assign(data.nextUrl || "/done");',
+  '      const f = document.createElement("form");',
+  '      f.method = "POST"; f.action = "/api/rep"; f.style.display = "none";',
+  '      const h = document.createElement("input");',
+  '      h.type = "hidden"; h.name = "payload"; h.value = body;',
+  '      f.appendChild(h); document.body.appendChild(f);',
+  '      f.submit();',
   '    });',
   '    window.addEventListener("error", (e) => { statusEl.textContent = "页面错误:" + String(e.message || e.error); });'
 ].join('\n');
@@ -205,34 +202,43 @@ function renderDone() {
   ].join('\n');
 }
 
-const seenIds = new Set();
-let lastAcceptedKey = null;
+// Rep flow is navigation-level: the page submits a native form POST
+// (payload=<urlencoded JSON>); accepted reps 303-redirect to the next card.
+// Old clients may still POST the raw JSON body — accept both.
+// Key-level dedup: a re-done gesture (new id) on an already-accepted
+// family#rep key is treated as already recorded and forwarded silently.
+const acceptedKeys = new Set();
 
-function handleRep(req, res, body) {
+function extractPayload(req, raw) {
+  const ctype = String(req.headers['content-type'] || '');
+  if (ctype.includes('application/x-www-form-urlencoded')) {
+    return new URLSearchParams(raw).get('payload');
+  }
+  return raw;
+}
+
+function handleRep(req, res, raw) {
+  const rawPayload = extractPayload(req, raw);
+  if (rawPayload === null) { res.writeHead(400); res.end('missing payload field'); return; }
   let p;
-  try { p = JSON.parse(body); } catch { res.writeHead(400); res.end('bad json'); return; }
+  try { p = JSON.parse(rawPayload); } catch { res.writeHead(400); res.end('bad json'); return; }
   const cfg = PROTOCOL.find((x) => x.family === p.family);
   if (!cfg || !Number.isInteger(p.rep) || p.rep < 1 || p.rep > cfg.reps) {
     res.writeHead(400); res.end('bad family/rep'); return;
   }
-  if (seenIds.has(p.id)) { res.writeHead(200); res.end(JSON.stringify({ ok: true, nextUrl: nextUrl(p.family, p.rep) })); return; }
   const key = p.family + '#' + p.rep;
-  if (key === lastAcceptedKey) {
-    res.writeHead(409, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ conflict: true, nextUrl: nextUrl(p.family, p.rep) }));
-    return;
-  }
+  const next = nextUrl(p.family, p.rep);
+  if (acceptedKeys.has(key)) { res.writeHead(303, { Location: next }); res.end(); return; }
   fs.mkdirSync(WS, { recursive: true });
   fs.appendFileSync(REPS_FILE, JSON.stringify(p) + '\n');
   if (!SMOKE && !fs.existsSync(HEADER_FILE)) {
     fs.writeFileSync(HEADER_FILE, JSON.stringify({ startedAt: p.ts, smoke: false, protocol: PROTOCOL, serial: SERIAL }, null, 2));
   }
-  seenIds.add(p.id);
-  lastAcceptedKey = key;
+  acceptedKeys.add(key);
   const codes = (p.verdict && p.verdict.codes ? p.verdict.codes : []).filter((c) => String(c).startsWith('bh.') || String(c).startsWith('sl.'));
   console.log('[' + new Date().toLocaleTimeString() + '] ' + key + ' label=' + (p.verdict && p.verdict.label) + ' behaviorCodes=' + JSON.stringify(codes) + (SMOKE ? ' (smoke)' : ''));
-  res.writeHead(200, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ ok: true, nextUrl: nextUrl(p.family, p.rep) }));
+  res.writeHead(303, { Location: next });
+  res.end();
 }
 
 function serveFile(res, abs, type) {
