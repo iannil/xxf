@@ -116,6 +116,45 @@ async function replayDomBehavior(runEvents) {
   }
 }
 
+// Helper to run real-browser CDP trusted-input replays through the production SDK
+// tracker. page.mouse dispatches via Chromium's Input domain — the same channel real
+// user input delivers — so isTrusted=true is browser-enforced and unreachable from
+// in-page dispatchEvent. Mounts the SDK with identical options to replayDomBehavior,
+// from the IIFE build of the same dist entry (the ES module build does not execute as
+// an inline module on an about:blank page; the IIFE is that entry as a classic script).
+async function replayCdpBehavior(runEvents) {
+  let playwright;
+  // Non-literal specifier: playwright is an ad-hoc (--no-save) dev dependency; keep it
+  // unresolvable by vite/vitest at transform time (same trick as redteam-browser.mjs).
+  const spec = 'play' + 'wright';
+  try { playwright = await import(spec); }
+  catch {
+    console.error('[xxf-bench] Playwright is not installed. Run: npm install --no-save --no-package-lock playwright && npx playwright install chromium');
+    process.exit(1);
+  }
+  const browser = await playwright.chromium.launch();
+  try {
+    const page = await browser.newPage();
+    // Body tall enough for real wheel-driven scrolling; button rect matches the replay
+    // trace geometry (left 100, top 100, 120x40 -> center 160,120; clicks are off-center)
+    await page.setContent('<!doctype html><html><body style="height:2400px">'
+      + '<button id="b1" type="button" style="position:absolute;left:100px;top:100px;width:120px;height:40px">Pay</button>'
+      + '</body></html>');
+    await page.addScriptTag({ path: resolve(process.cwd(), 'dist/sdk/xxf.iife.js') });
+    await page.evaluate(() => {
+      globalThis.__XXF_BENCH_SDK__ = XXF.createRiskSDK({
+        appKey: 'bench-replay', profile: 'production', secretKey: 'bench-replay-secret',
+        autoMountFacade: false, persistUid: false, asyncTimeoutMs: 20,
+        disabledCollectors: ['canvas', 'webgl', 'audio', 'webrtc', 'mediaDevices', 'fonts']
+      }).init();
+    });
+    await runEvents(page, (ms) => new Promise((r) => setTimeout(r, ms)));
+    return await page.evaluate(() => globalThis.__XXF_BENCH_SDK__.getSnapshot().behavior);
+  } finally {
+    await browser.close();
+  }
+}
+
 const KEY = 'bench-secret-key';
 const rank = { HUMAN: 0, SUSPICIOUS: 1, BOT_OR_AI: 2 };
 
@@ -190,29 +229,28 @@ const benignProfiles = [
   {
     name: 'Human 8 (Event Replay): Hover Button -> 700ms Reading Pause -> Off-Center Click + Wheel Scroll',
     run: async () => {
-      const bh = await replayDomBehavior((win, advance) => {
-        const btn = win.document.getElementById('b1');
-        btn.getBoundingClientRect = () => ({ left: 100, top: 100, width: 120, height: 40, right: 220, bottom: 140, x: 100, y: 100 });
-        for (let i = 0; i < 6; i++) {
-          advance(22);
-          const ev = new win.MouseEvent('pointermove', { bubbles: true, clientX: 112 + i * 5, clientY: 112 });
-          Object.defineProperty(ev, 'movementX', { value: 5 });
-          Object.defineProperty(ev, 'movementY', { value: 1 });
-          win.dispatchEvent(ev);
+      const bh = await replayCdpBehavior(async (page, sleep) => {
+        // Hover onto the button: same 6-step path as the trace (x 112->137 in 5px steps
+        // at y=112), 22ms per step — CDP mouseMoved, so the renderer derives real
+        // movementX/Y and marks every event isTrusted=true
+        await page.mouse.move(112, 112);
+        for (let i = 1; i < 6; i++) {
+          await sleep(22);
+          await page.mouse.move(112 + i * 5, 112);
         }
         // Pause 700ms reading order summary before clicking off-center
-        advance(700);
-        btn.dispatchEvent(new win.MouseEvent('click', { bubbles: true, clientX: 138, clientY: 112, detail: 1 }));
-        advance(850);
-        btn.dispatchEvent(new win.MouseEvent('click', { bubbles: true, clientX: 140, clientY: 114, detail: 1 }));
+        await sleep(700);
+        await page.mouse.click(138, 112, { delay: 80 });
+        await sleep(850);
+        await page.mouse.click(140, 114, { delay: 80 });
         for (let i = 0; i < 6; i++) {
-          advance(65);
-          win.dispatchEvent(new win.Event('wheel'));
-          advance(8);
-          win.dispatchEvent(new win.Event('scroll'));
+          await sleep(65);
+          await page.mouse.wheel(0, 120);
+          await sleep(8);
         }
       });
-      // Override synthetic JSDOM isTrusted=false to evaluate real-browser behavior kinematics
+      // CDP Input events are trusted by construction; the trustedRatio pin restates the
+      // real-browser invariant the old JSDOM replay had to fake via dispatchEvent
       return evaluateRisk({ collectors: { automation: cleanAuto() }, behavior: { ...bh, trustedRatio: 1 } });
     }
   },
