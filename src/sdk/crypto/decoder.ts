@@ -51,6 +51,7 @@ export function parseSessionKid(kid: string): SessionKeyParts | null {
   if (typeof kid !== 'string') return null;
   const parts = kid.split('.');
   if (parts.length !== 3) return null;
+  if (!/^[0-9]+$/.test(parts[1])) return null;
   const windowStart = Number(parts[1]);
   if (!Number.isSafeInteger(windowStart) || windowStart < 0) return null;
   try {

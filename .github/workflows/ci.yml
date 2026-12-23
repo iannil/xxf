@@ -25,6 +25,62 @@ jobs:
       - run: npm test
       - run: npm pack --dry-run
 
+  sdk-conformance:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          tools: composer
+      - name: Sidecar syntax check
+        run: node --check sidecar/server.mjs
+      - name: Go SDK vet, build & conformance
+        working-directory: sdks/go
+        run: go vet ./... && go build ./... && go test -v -count=1 -race ./...
+      - name: Python SDK conformance & isolated install check
+        run: |
+          python3 -m unittest discover -s sdks/python/tests -v
+          python3 -m pip install --no-deps --target /tmp/xxf-py-pkg ./sdks/python
+          PYTHONPATH=/tmp/xxf-py-pkg python3 -c "import xxf_server; assert hasattr(xxf_server, 'verify_risk_headers')"
+      - name: PHP SDK manifest, lint & conformance
+        run: |
+          composer validate --strict --working-dir=sdks/php
+          for f in sdks/php/src/*.php sdks/php/tests/conformance.php; do php -l "$f"; done
+          php sdks/php/tests/conformance.php
+
+  sdk-floor-compat:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.0'
+      - name: Go 1.21 floor compatibility
+        working-directory: sdks/go
+        run: go test -count=1 ./...
+      - name: Python 3.9 floor compatibility
+        run: python3 -m unittest discover -s sdks/python/tests -v
+      - name: PHP 8.0 floor compatibility
+        run: php sdks/php/tests/conformance.php
+
   bench:
     needs: verify
     runs-on: ubuntu-latest

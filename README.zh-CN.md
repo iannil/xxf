@@ -131,6 +131,7 @@ flowchart LR
 | **交互式实验室** | `npm run dev`（`http://localhost:5173`） | 实时调试波形、加噪滑块对抗、原因码与在线 `verifyRiskHeaders` |
 | **浏览器独立包** | `import { createRiskSDK } from 'xxf-risk-sdk/client'`（`21.7 KiB` gzip） | 现代前端工程（物理剥离解码器，零验证逻辑泄漏） |
 | **服务端 / Edge 独立包** | `import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server'`（`13.2 KiB` gzip） | Node 20+、Cloudflare Workers、Vercel Edge、Bun、Deno（零 DOM 依赖） |
+| **多语言后端 SDK / Sidecar** | [`sdks/go`](./sdks/go) · [`sdks/python`](./sdks/python) · [`sdks/php`](./sdks/php) · [`sidecar/`](./sidecar/) | Go / Python / PHP 原生零依赖验签，或任意语言通过零依赖 HTTP Sidecar 接入（共享 [`vectors.json`](./tests/conformance/vectors.json) 一致性向量，见 [`sdks/README.md`](./sdks/README.md) 与 [`docs/protocol.md`](./docs/protocol.md)） |
 | **单文件 `<script>`** | `dist/obfuscated/xxf.min.js`（`~26.9 KiB` gzip） | 免构建 CDN 直插（构建期密钥注入、解码器剥离、隐藏评分预言机、严格 CSP） |
 
 > **混淆档位：** 单文件产物默认为 RC4 快档（~2ms 构建）；高摩擦部署可在构建期追加 `--profile=hardened` 开启控制流平坦化（实测代价见 [THREAT-MODEL ADR](./THREAT-MODEL.md)）。

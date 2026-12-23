@@ -1,0 +1,19 @@
+{
+  "name": "iannil/xxf-risk-server",
+  "description": "Zero-dependency PHP server-side verifier SDK for XXF (小旋风) v1 risk-control headers.",
+  "type": "library",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.0",
+    "ext-json": "*",
+    "ext-hash": "*"
+  },
+  "autoload": {
+    "psr-4": {
+      "Xxf\\Server\\": "src/"
+    }
+  },
+  "scripts": {
+    "test": "php tests/conformance.php"
+  }
+}

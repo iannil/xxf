@@ -131,6 +131,7 @@ flowchart LR
 | **Interactive Lab** | `npm run dev` (`http://localhost:5173`) | Inspecting waveforms, noise-bot sliders, reason codes & live `verifyRiskHeaders` |
 | **Browser Subpath** | `import { createRiskSDK } from 'xxf-risk-sdk/client'` (`21.7 KiB` gzip) | Frontend apps with physical decoder exclusion |
 | **Server / Edge Subpath** | `import { verifyRiskHeaders, compareFingerprints } from 'xxf-risk-sdk/server'` (`13.2 KiB` gzip) | Node 20+, Cloudflare Workers, Vercel Edge, Bun & Deno (zero DOM deps) |
+| **Multi-language SDKs / Sidecar** | [`sdks/go`](./sdks/go) · [`sdks/python`](./sdks/python) · [`sdks/php`](./sdks/php) · [`sidecar/`](./sidecar/) | Zero-dep native verifiers for Go, Python, PHP, plus a zero-dep Node HTTP sidecar for any language (shared [`vectors.json`](./tests/conformance/vectors.json) — see [`sdks/README.md`](./sdks/README.md) and [`docs/protocol.md`](./docs/protocol.md)) |
 | **Drop-in `<script>`** | `dist/obfuscated/xxf.min.js` (`~26.9 KiB` gzip) | Zero-build CDN deploy with build-time secret injection, stripped decoder & hidden scoring oracle |
 
 > **Obfuscation tier:** the single-file bundle defaults to the RC4 fast tier (~2 ms build); high-friction deployments can opt into control-flow flattening with `--profile=hardened` at build time — measured cost in the [THREAT-MODEL ADR](./THREAT-MODEL.md).
